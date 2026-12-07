@@ -108,7 +108,7 @@ export function buildDisclosure(runDir, venue = 'icml') {
 `% === ICML 2027 AI Disclosure Statement (generated ${new Date().toISOString().slice(0, 10)} from run ${f.runId}) ===
 % Verify wording and placement against the official ICML 2027 author instructions before submitting.
 \\section*{AI Disclosure Statement}
-Generative AI tools were used in the following parts of this work. ${tex(engineSentence(f))}.
+AI assistance in this work is disclosed as follows. ${tex(engineSentence(f))}.
 ${ledger}
 ${codingAid}
 ${humanClaim}
@@ -127,4 +127,5 @@ ${humanClaim}
   }
   return { venue, facts: f, where, latex };
 }
+
 
