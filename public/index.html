@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoResearch Loop Studio — 闭环自主研究与故障追踪系统</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">AR</div>
+        <div>
+          <h1>AutoResearch Loop Studio</h1>
+          <p class="brand-sub">闭环自主调研 · 瓶颈诊断 · 沙箱实验 · Ratchet 测评 · 根因日志追踪</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="projectGitBadge" class="pill pill-muted" style="cursor:pointer" title="点击查看项目与实验 Git 仓库管理">🔀 Git: 检测中...</span>
+        <span id="sseStatus" class="pill pill-muted">● 未连接</span>
+        <button id="btnNewRun" class="btn btn-primary">+ 新建闭环研究</button>
+        <button id="btnResume" class="btn btn-secondary" disabled>▶ 运行</button>
+        <button id="btnStep" class="btn btn-secondary" disabled>⏭ 单步</button>
+        <button id="btnPause" class="btn btn-secondary" disabled>⏸ 暂停</button>
+        <button id="btnStop" class="btn btn-danger" disabled>■ 停止</button>
+        <button id="btnTheme" class="btn btn-ghost" title="切换明暗主题">◐</button>
+      </div>
+    </header>
+
+    <div class="main-layout">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-section">
+          <div class="section-header">
+            <h2>快速启动模板</h2>
+          </div>
+          <div id="templateQuickList" class="quick-templates"></div>
+        </div>
+
+        <div class="sidebar-section runs-section">
+          <div class="section-header">
+            <h2>研究任务列表</h2>
+            <button id="btnRefreshRuns" class="btn-icon" title="刷新列表">↻</button>
+          </div>
+          <div id="runsList" class="runs-list">
+            <div class="empty-hint">暂无运行记录，点击上方模板立即开始闭环研究。</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Observatory Area -->
+      <main class="workspace">
+        <!-- Empty Welcome View -->
+        <section id="welcomePane" class="welcome-card">
+          <h2>欢迎使用 AutoResearch Loop Studio</h2>
+          <p>融合 <strong>karpathy/autoresearch</strong>（单一指标 Ratchet 棘轮回滚）、<strong>AI-Scientist / AgentLaboratory</strong>（独立文献调研与闭环分析）及 <strong>RD-Agent</strong>（故障感知反馈）架构。</p>
+          <div class="welcome-grid">
+            <div class="welcome-item">
+              <span class="step-num">1-3</span>
+              <h3>独立调研 → 发现问题 → 改进方案</h3>
+              <p>扫描目标代码与 <code>program.md</code>，检索 arXiv / GitHub 文献，定位最差样本瓶颈并生成可证伪假设与补丁。</p>
+            </div>
+            <div class="welcome-item">
+              <span class="step-num">4-5</span>
+              <h3>沙箱实验 → 客观测评 → Ratchet</h3>
+              <p>严格限制仅修改白名单文件，子进程限时执行不可变评测脚本；提升则锁定新基线，退化或崩溃自动回滚。</p>
+            </div>
+            <div class="welcome-item">
+              <span class="step-num">6-7</span>
+              <h3>根因日志定位 → 记忆沉淀 → 闭环迭代</h3>
+              <p>自动分类语法错误、数值爆炸、超时、指标退化等故障并定位代码行与 Diff，沉淀 <code>MEMORY.md</code> 驱动下一轮调研。</p>
+            </div>
+          </div>
+          <div class="welcome-cta">
+            <button class="btn btn-primary" onclick="window.__quickLaunch('ml-nano-regression')">🚀 立即运行：ML 非线性回归闭环研究</button>
+            <button class="btn btn-secondary" onclick="window.__quickLaunch('hybrid-search-ranker')">🔎 立即运行：混合检索引擎 (BM25F) 研究</button>
+          </div>
+        </section>
+
+        <!-- Active Run Dashboard -->
+        <div id="dashboardPane" class="dashboard hidden">
+          <!-- Run Title & KPI Strip -->
+          <section class="run-header-card">
+            <div class="run-title-row">
+              <div>
+                <div class="run-meta-tags">
+                  <span id="runStatusBadge" class="pill pill-info">IDLE</span>
+                  <span id="runIdBadge" class="mono-tag"></span>
+                  <span id="runGitBadge" class="mono-tag"></span>
+                  <span id="runProviderBadge" class="mono-tag"></span>
+                </div>
+                <h2 id="runTitle">—</h2>
+              </div>
+              <div class="run-paths" id="runPathsBar"></div>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">迭代进度</div>
+                <div class="kpi-val" id="kpiIter">0 / 0</div>
+                <div class="kpi-sub" id="kpiStopReason">准备中</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">基线指标 (<span class="metric-name-label">metric</span>)</div>
+                <div class="kpi-val mono" id="kpiBaseline">—</div>
+                <div class="kpi-sub" id="kpiDirection">—</div>
+              </div>
+              <div class="kpi-card highlight">
+                <div class="kpi-label">当前最优 Champion</div>
+                <div class="kpi-val mono" id="kpiBest">—</div>
+                <div class="kpi-sub" id="kpiImprovement">—</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Ratchet 决策统计</div>
+                <div class="kpi-val" id="kpiRatchet">0 / 0 / 0</div>
+                <div class="kpi-sub">KEEP · DISCARD · CRASH</div>
+              </div>
+              <div class="kpi-card clickable" id="kpiFaultCard" title="点击跳转至故障根因定位台">
+                <div class="kpi-label">定位到的问题 / 告警</div>
+                <div class="kpi-val fault-num" id="kpiFaults">0</div>
+                <div class="kpi-sub">点击查看根因与修复建议 →</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 7-Phase Closed-Loop Pipeline + Metric Chart -->
+          <section class="visual-grid">
+            <div class="card loop-card">
+              <div class="card-header">
+                <h3>7 阶段自主研究闭环状态机</h3>
+                <span id="activePhaseBadge" class="mono-tag">INIT</span>
+              </div>
+              <div id="loopPipeline" class="loop-pipeline"></div>
+              <div class="loop-feedback-bar">
+                <span>↺ 闭环反馈：分析结果自动写入 <code>MEMORY.md</code>，驱动下一轮独立调研避免重复失败路径</span>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <h3>指标演进曲线与 Ratchet 轨迹 <small class="muted">(点击节点查看迭代详情)</small></h3>
+                <div class="chart-legend">
+                  <span class="leg-item"><i class="dot dot-keep"></i>KEEP</span>
+                  <span class="leg-item"><i class="dot dot-discard"></i>DISCARD</span>
+                  <span class="leg-item"><i class="dot dot-crash"></i>CRASH</span>
+                </div>
+              </div>
+              <div id="metricChartContainer" class="chart-box"></div>
+            </div>
+          </section>
+
+          <!-- Lower Workbench Tabs -->
+          <section class="card workbench-card">
+            <div class="tabs-bar">
+              <button class="tab-btn active" data-tab="faults">🎯 故障根因定位 (<span id="tabFaultBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="inspector">🔬 迭代详情与 Diff 解剖</button>
+              <button class="tab-btn" data-tab="git">🔀 Git 版本与提交历史 (<span id="tabGitBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="logs">📜 结构化实时日志 (<span id="tabLogBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="memory">🧠 MEMORY.md & 实验台账</button>
+            </div>
+
+            <!-- Tab 1: Fault Root-Cause Locator -->
+            <div id="tab-faults" class="tab-panel active">
+              <div id="faultsList" class="faults-list"></div>
+            </div>
+
+            <!-- Tab 2: Iteration Deep Inspector -->
+            <div id="tab-inspector" class="tab-panel">
+              <div class="inspector-toolbar">
+                <label>选择迭代轮次：</label>
+                <div id="iterSelectorPills" class="iter-pills"></div>
+              </div>
+              <div id="inspectorContent" class="inspector-content">
+                <div class="empty-hint">选择一轮迭代查看调研文献、诊断报告、假设方案、代码 Diff 与实验日志。</div>
+              </div>
+            </div>
+
+            <!-- Tab 2.5: Git Version Control & Commit History -->
+            <div id="tab-git" class="tab-panel">
+              <div class="git-layout">
+                <div class="git-left">
+                  <div class="insp-box">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4>实验沙箱 Git 仓库 (Ratchet 分支与归档)</h4>
+                      <button id="btnRefreshGit" class="btn btn-ghost btn-sm">↻ 刷新</button>
+                    </div>
+                    <div id="runGitMeta" class="git-meta-bar"></div>
+                    <div class="git-subhead">主线 Champion 提交 (git log)</div>
+                    <div id="runGitCommits" class="git-list"></div>
+                    <div class="git-subhead" style="margin-top:12px;">已归档失败/回滚实验 (refs/autoresearch/failed/*)</div>
+                    <div id="runGitFailedRefs" class="git-list"></div>
+                  </div>
+
+                  <div class="insp-box" style="margin-top:12px;">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4>项目主仓库 Git 管理 (AutoResearch Studio)</h4>
+                    </div>
+                    <div id="projectGitMeta" class="git-meta-bar"></div>
+                    <div id="projectGitChanges" class="git-changes"></div>
+                    <div class="git-commit-bar">
+                      <input id="projectCommitMsg" type="text" placeholder="输入提交信息，例如: feat: 更新研究模板或配置" />
+                      <button id="btnProjectCommit" class="btn btn-primary btn-sm">git commit</button>
+                    </div>
+                    <div class="git-subhead" style="margin-top:10px;">项目提交历史</div>
+                    <div id="projectGitCommits" class="git-list"></div>
+                  </div>
+                </div>
+
+                <div class="git-right">
+                  <div class="insp-box" style="height:100%;">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4 id="gitShowTitle">git show 差异详情</h4>
+                      <span id="gitShowRef" class="mono-tag">点击左侧任意 Commit 或归档 Ref</span>
+                    </div>
+                    <pre id="gitShowStat" class="code-box" style="max-height:150px;"></pre>
+                    <pre id="gitShowPatch" class="code-box" style="max-height:460px;">选择左侧的提交记录查看完整的 git diff 变更内容。</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3: Structured Log Explorer -->
+            <div id="tab-logs" class="tab-panel">
+              <div class="log-filters">
+                <select id="logLevelFilter">
+                  <option value="">全部级别</option>
+                  <option value="DEBUG">DEBUG+</option>
+                  <option value="INFO">INFO+</option>
+                  <option value="WARN">WARN+</option>
+                  <option value="ERROR">ERROR+</option>
+                </select>
+                <select id="logPhaseFilter">
+                  <option value="ALL">全部阶段</option>
+                  <option value="INIT">INIT</option>
+                  <option value="RESEARCH">RESEARCH</option>
+                  <option value="DIAGNOSE">DIAGNOSE</option>
+                  <option value="HYPOTHESIZE">HYPOTHESIZE</option>
+                  <option value="EXPERIMENT">EXPERIMENT</option>
+                  <option value="EVALUATE">EVALUATE</option>
+                  <option value="ANALYZE">ANALYZE</option>
+                  <option value="NEXT_LOOP">NEXT_LOOP</option>
+                </select>
+                <select id="logIterFilter">
+                  <option value="ALL">全部轮次</option>
+                </select>
+                <input id="logSearchInput" type="text" placeholder="搜索日志消息、事件名、故障码、文件路径..." />
+                <label class="checkbox-inline">
+                  <input id="logOnlyFaults" type="checkbox" /> 仅看问题/告警
+                </label>
+                <button id="btnClearLogFilters" class="btn btn-ghost btn-sm">重置过滤</button>
+              </div>
+              <div id="logTableWrap" class="log-stream"></div>
+            </div>
+
+            <!-- Tab 4: MEMORY.md & results.tsv -->
+            <div id="tab-memory" class="tab-panel">
+              <div class="memory-split">
+                <div class="memory-pane">
+                  <h4>滚动研究记忆 (MEMORY.md)</h4>
+                  <pre id="memoryMdView" class="code-box"></pre>
+                </div>
+                <div class="memory-pane">
+                  <h4>实验台账 (results.tsv)</h4>
+                  <div id="resultsTsvView" class="tsv-wrap"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- New Run Modal -->
+  <div id="newRunModal" class="modal hidden">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>配置并启动新的闭环研究</h3>
+        <button id="btnCloseModal" class="btn-icon">✕</button>
+      </div>
+      <form id="newRunForm" class="modal-body">
+        <div class="form-row">
+          <label>研究任务模板</label>
+          <select id="formTemplate">
+            <option value="ml-nano-regression">ML 非线性回归与优化器自动研究 (ml-nano-regression)</option>
+            <option value="hybrid-search-ranker">混合检索引擎排序算法自动研究 (hybrid-search-ranker)</option>
+            <option value="custom">自定义本地代码库项目 (Custom Workspace)</option>
+          </select>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>任务标题</label>
+            <input id="formTitle" type="text" placeholder="例如：优化回归模型验证集 MSE" />
+          </div>
+          <div class="form-row">
+            <label>最大闭环迭代轮数</label>
+            <input id="formMaxIter" type="number" min="1" max="30" value="6" />
+          </div>
+        </div>
+
+        <div id="customFields" class="custom-fields hidden">
+          <div class="form-row">
+            <label>工作区绝对路径 (Workspace Dir)</label>
+            <input id="formWorkspaceDir" type="text" placeholder="C:\path\to\your\project" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>允许修改的文件 (逗号分隔)</label>
+              <input id="formEditableFiles" type="text" value="model.mjs" />
+            </div>
+            <div class="form-row">
+              <label>评测命令 (Eval Command)</label>
+              <input id="formEvalCommand" type="text" value="node eval.mjs" />
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>主指标名称</label>
+              <input id="formMetricName" type="text" value="primary_metric" />
+            </div>
+            <div class="form-row">
+              <label>优化方向</label>
+              <select id="formDirection">
+                <option value="minimize">越小越好 (minimize)</option>
+                <option value="maximize">越大越好 (maximize)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-divider">研究引擎 / LLM 配置</div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>推理引擎 (Provider)</label>
+            <select id="formProvider">
+              <option value="builtin-local">内置本地自主研究引擎 (免 API Key，开箱即用)</option>
+              <option value="openai-compatible">OpenAI 兼容接口 (OpenAI / DeepSeek / OpenRouter / Ollama)</option>
+              <option value="anthropic">Anthropic Claude API</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>目标达标阈值 (可选，达到自动停止)</label>
+            <input id="formTargetMetric" type="text" placeholder="留空则跑满最大轮数" />
+          </div>
+        </div>
+
+        <div id="llmApiFields" class="custom-fields hidden">
+          <div class="form-row">
+            <label>API Base URL</label>
+            <input id="formBaseUrl" type="text" value="https://api.openai.com/v1" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>Model 名称</label>
+              <input id="formModel" type="text" value="gpt-4o-mini" />
+            </div>
+            <div class="form-row">
+              <label>API Key (仅内存使用，落盘自动脱敏)</label>
+              <input id="formApiKey" type="password" placeholder="sk-..." />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <label class="checkbox-inline">
+            <input id="formOnlineResearch" type="checkbox" checked /> 启用 arXiv / GitHub 实时在线调研（失败自动降级本地库）
+          </label>
+          <label class="checkbox-inline">
+            <input id="formStepMode" type="checkbox" /> 单步模式（每完成 1 轮自动暂停供人工审查）
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btnCancelModal" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">🚀 创建并启动闭环研究</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

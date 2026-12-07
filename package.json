@@ -1,0 +1,14 @@
+{
+  "name": "auto-research-loop-studio",
+  "version": "1.0.0",
+  "description": "Closed-loop Autonomous Research System inspired by karpathy/autoresearch, AI-Scientist, AgentLaboratory, and RD-Agent — with structured fault-locating logs and real-time visualization dashboard.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "cli": "node cli.mjs",
+    "test": "node tests/e2e.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

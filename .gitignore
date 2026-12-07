@@ -1,0 +1,15 @@
+# Runtime experiment outputs (each run has its own isolated git repository under runs/<runId>/workspace/.git)
+runs/
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Logs & temporary files
+*.log
+tmp/
+node_modules/

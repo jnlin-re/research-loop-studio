@@ -1,0 +1,201 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { AutoResearchOrchestrator } from './src/engine/orchestrator.mjs';
+import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/templates.mjs';
+import { StructuredLogger } from './src/logger/structuredLogger.mjs';
+import { GitRepoManager } from './src/engine/gitManager.mjs';
+
+const args = process.argv.slice(2);
+const cmd = args[0] || 'help';
+
+function parseFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i++;
+      }
+    }
+  }
+  return flags;
+}
+
+async function main() {
+  const flags = parseFlags(args.slice(1));
+
+  if (cmd === 'templates') {
+    console.log('\n内置可运行研究任务模板:\n');
+    for (const t of BUILTIN_TEMPLATES) {
+      console.log(`  - ${t.id}: ${t.name}`);
+      console.log(`    指标: ${t.metricName} (${t.direction}), 可编辑文件: ${t.editableFiles.join(', ')}`);
+    }
+    return;
+  }
+
+  if (cmd === 'run') {
+    const templateId = flags.template || 'ml-nano-regression';
+    const template = getTemplateById(templateId);
+    if (!template && !flags.workspace) {
+      console.error(`未找到模板 "${templateId}"，请使用 --template ml-nano-regression|hybrid-search-ranker 或指定 --workspace`);
+      process.exit(1);
+    }
+
+    const timestamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+    const runId = `run_${timestamp}_${crypto.randomBytes(2).toString('hex')}`;
+    const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+
+    const orch = new AutoResearchOrchestrator({
+      runId,
+      runDir,
+      config: {
+        title: flags.title || template?.name || 'Custom CLI Run',
+        templateId: template?.id || 'custom',
+        domain: flags.domain || template?.domain || 'general',
+        sourceWorkspaceDir: flags.workspace || template.sourceWorkspaceDir,
+        editableFiles: flags.editable ? flags.editable.split(',') : template.editableFiles,
+        evalCommand: flags.eval || template.evalCommand,
+        metricName: flags.metric || template.metricName,
+        direction: flags.direction || template.direction,
+        maxIterations: Number(flags.iterations || template?.defaultMaxIterations || 6),
+        enableOnlineResearch: flags.offline ? false : true,
+        stepDelayMs: 0,
+        llm: {
+          provider: flags.provider || 'builtin-local',
+          baseUrl: flags['base-url'] || 'https://api.openai.com/v1',
+          apiKey: flags['api-key'] || process.env.OPENAI_API_KEY || '',
+          model: flags.model || 'local-autonomous-v1',
+        },
+      },
+    });
+
+    orch.on('log', (entry) => {
+      const icon =
+        entry.level === 'ERROR' || entry.level === 'CRITICAL'
+          ? '[ERR]'
+          : entry.level === 'WARN'
+            ? '[WRN]'
+            : '[INF]';
+      console.log(`${icon} [iter=${entry.iteration}] [${entry.phase}] ${entry.message}`);
+      if (entry.fault) {
+        console.log(`      └─ FAULT ${entry.fault.faultCode} (${entry.fault.category}): ${entry.fault.rootCause}`);
+      }
+    });
+
+    await orch.start();
+
+    const s = orch.getPublicState();
+    console.log('\n================== 闭环研究汇总 ==================');
+    console.log(`Run ID:     ${s.runId}`);
+    console.log(`状态:       ${s.status} (${s.stopReason || ''})`);
+    console.log(`指标 (${s.metricName}): Baseline=${s.baselineMetric} -> Best=${s.bestMetric} (Iter #${s.bestIteration})`);
+    console.log(`故障记录数: ${s.faultCount}`);
+    console.log(`结构化日志: ${path.join(runDir, 'events.jsonl')}`);
+    console.log(`可读追踪日志: ${path.join(runDir, 'trace.log')}`);
+    console.log(`长期记忆文档: ${path.join(runDir, 'MEMORY.md')}`);
+    console.log(`实验台账 TSV: ${path.join(runDir, 'results.tsv')}`);
+    return;
+  }
+
+  if (cmd === 'diagnose') {
+    const runId = args[1];
+    if (!runId) {
+      console.error('用法: node cli.mjs diagnose <runId>');
+      process.exit(1);
+    }
+    const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+    if (!fs.existsSync(runDir)) {
+      console.error(`未找到运行目录: ${runDir}`);
+      process.exit(1);
+    }
+    const logger = new StructuredLogger(runId, runDir);
+    const faults = logger.getFaults();
+    console.log(`\nRun ${runId} 共记录 ${faults.length} 条故障/告警定位信息:\n`);
+    for (const f of faults) {
+      console.log(`[${f.faultCode}] Iter #${f.iteration} | Phase=${f.phase} | Category=${f.category}`);
+      console.log(`  摘要: ${f.summary}`);
+      console.log(`  根因: ${f.rootCause}`);
+      if (f.location?.file) console.log(`  位置: ${f.location.file}${f.location.line ? `:${f.location.line}` : ''}`);
+      console.log(`  建议: ${f.suggestedFix}\n`);
+    }
+    return;
+  }
+
+  if (cmd === 'git') {
+    const sub = args[1] || 'status';
+    if (sub === 'status') {
+      const repo = new GitRepoManager(PROJECT_ROOT);
+      const st = repo.getStatus();
+      console.log('\n项目 Git 仓库状态:');
+      console.log(JSON.stringify(st, null, 2));
+      return;
+    }
+    if (sub === 'commit') {
+      const msg = args.slice(2).join(' ').trim() || `chore: checkpoint ${new Date().toISOString()}`;
+      const repo = new GitRepoManager(PROJECT_ROOT);
+      if (!repo.isGitRepo()) repo.init({ branch: 'main' });
+      const res = repo.commitAll(msg);
+      console.log(res ? `已提交: ${res.shortSha} - ${res.message}` : '工作区干净，无需提交。');
+      return;
+    }
+    if (sub === 'log') {
+      const runId = args[2];
+      const targetDir = runId ? path.join(PROJECT_ROOT, 'runs', runId, 'workspace') : PROJECT_ROOT;
+      const repo = new GitRepoManager(targetDir);
+      const st = repo.getStatus();
+      const hist = repo.getHistory(30);
+      console.log(`\nGit 仓库: ${targetDir} (分支: ${st.branch}, HEAD: ${st.shortSha})\n`);
+      console.log('--- 主分支提交 (Champion Commits) ---');
+      for (const c of hist.commits) {
+        const tagStr = c.refs.length ? ` (${c.refs.join(', ')})` : '';
+        console.log(`  ${c.shortSha}${tagStr}  ${c.subject}`);
+      }
+      if (hist.failedRefs.length) {
+        console.log('\n--- 已归档失败/回滚实验 (Archived Failed Refs) ---');
+        for (const f of hist.failedRefs) {
+          console.log(`  ${f.shortSha} [${f.kind}] ${f.ref}  ${f.subject}`);
+        }
+      }
+      return;
+    }
+    if (sub === 'show') {
+      const runId = args[2];
+      const ref = args[3];
+      if (!runId || !ref) {
+        console.error('用法: node cli.mjs git show <runId|project> <commitShaOrRef>');
+        process.exit(1);
+      }
+      const targetDir = runId === 'project' ? PROJECT_ROOT : path.join(PROJECT_ROOT, 'runs', runId, 'workspace');
+      const repo = new GitRepoManager(targetDir);
+      const detail = repo.showCommit(ref);
+      console.log(detail.stat);
+      console.log('\n' + detail.patch);
+      return;
+    }
+  }
+
+  console.log(`AutoResearch Loop Studio CLI
+
+用法:
+  node cli.mjs templates
+  node cli.mjs run --template ml-nano-regression --iterations 6 [--offline]
+  node cli.mjs run --template hybrid-search-ranker --iterations 4
+  node cli.mjs run --workspace <dir> --editable target.mjs --eval "node eval.mjs" --provider openai-compatible --api-key <key> --model gpt-4o-mini
+  node cli.mjs diagnose <runId>
+  node cli.mjs git status
+  node cli.mjs git commit "<message>"
+  node cli.mjs git log [runId]
+  node cli.mjs git show <runId|project> <commitShaOrRef>
+`);
+}
+
+main().catch((err) => {
+  console.error('CLI Error:', err);
+  process.exit(1);
+});

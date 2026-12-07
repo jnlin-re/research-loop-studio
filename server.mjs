@@ -1,0 +1,397 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { AutoResearchOrchestrator } from './src/engine/orchestrator.mjs';
+import { ResearchMemoryStore } from './src/engine/memory.mjs';
+import { StructuredLogger } from './src/logger/structuredLogger.mjs';
+import { GitRepoManager } from './src/engine/gitManager.mjs';
+import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/templates.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const RUNS_DIR = path.join(PROJECT_ROOT, 'runs');
+fs.mkdirSync(RUNS_DIR, { recursive: true });
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const activeOrchestrators = new Map();
+const sseClients = new Map(); // runId -> Set<res>
+
+function broadcastSse(runId, eventName, payload) {
+  const clients = sseClients.get(runId);
+  if (!clients || clients.size === 0) return;
+  const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of clients) {
+    try {
+      res.write(msg);
+    } catch {
+      clients.delete(res);
+    }
+  }
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+async function readBodyJson(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk.toString('utf8');
+      if (raw.length > 2_000_000) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(new Error(`Invalid JSON body: ${err.message}`));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function listAllRuns() {
+  const items = new Map();
+
+  // 1. Read persisted runs from disk
+  if (fs.existsSync(RUNS_DIR)) {
+    for (const entry of fs.readdirSync(RUNS_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const runDir = path.join(RUNS_DIR, entry.name);
+      const store = new ResearchMemoryStore(runDir);
+      const state = store.readState();
+      if (state) {
+        const logs = StructuredLogger.readRunLogs(runDir);
+        const faultCount = logs.filter((e) => e.fault).length;
+        items.set(entry.name, {
+          ...state,
+          faultCount,
+          logCount: logs.length,
+          live: false,
+        });
+      }
+    }
+  }
+
+  // 2. Overlay live in-memory orchestrators
+  for (const [runId, orch] of activeOrchestrators.entries()) {
+    items.set(runId, {
+      ...orch.getPublicState(),
+      live: true,
+    });
+  }
+
+  return [...items.values()].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+function getRunContext(runId) {
+  const safeId = path.basename(runId);
+  const runDir = path.join(RUNS_DIR, safeId);
+  const orch = activeOrchestrators.get(safeId) || null;
+  if (!orch && !fs.existsSync(runDir)) return null;
+  const store = orch ? orch.memory : new ResearchMemoryStore(runDir);
+  return { runId: safeId, runDir, orch, store };
+}
+
+function createRun(body) {
+  const template = body.templateId ? getTemplateById(body.templateId) : null;
+  const timestamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+  const shortId = crypto.randomBytes(2).toString('hex');
+  const slug = template ? template.id.split('-')[0] : 'custom';
+  const runId = `run_${timestamp}_${slug}_${shortId}`;
+  const runDir = path.join(RUNS_DIR, runId);
+
+  const sourceWorkspaceDir = body.sourceWorkspaceDir || template?.sourceWorkspaceDir;
+  if (!sourceWorkspaceDir || !fs.existsSync(sourceWorkspaceDir)) {
+    throw new Error(`Workspace directory not found: ${sourceWorkspaceDir}`);
+  }
+
+  const config = {
+    title: body.title || template?.name || `Custom AutoResearch (${runId})`,
+    templateId: template?.id || 'custom',
+    domain: body.domain || template?.domain || 'general',
+    sourceWorkspaceDir,
+    editableFiles: Array.isArray(body.editableFiles) && body.editableFiles.length
+      ? body.editableFiles
+      : template?.editableFiles || ['model.mjs'],
+    evalCommand: body.evalCommand || template?.evalCommand || 'node eval.mjs',
+    metricName: body.metricName || template?.metricName || 'primary_metric',
+    metricJsonKey: body.metricJsonKey || template?.metricJsonKey || 'primary_metric',
+    metricRegex: body.metricRegex || null,
+    direction: body.direction || template?.direction || 'minimize',
+    maxIterations: Math.max(1, Math.min(50, Number(body.maxIterations || template?.defaultMaxIterations || 6))),
+    timeoutMs: Math.max(1000, Math.min(300000, Number(body.timeoutMs || template?.defaultTimeoutMs || 15000))),
+    targetMetric: body.targetMetric !== undefined && body.targetMetric !== '' ? Number(body.targetMetric) : null,
+    enableOnlineResearch: body.enableOnlineResearch !== false,
+    stepDelayMs: body.stepDelayMs !== undefined ? Number(body.stepDelayMs) : 220,
+    llm: {
+      provider: body.llm?.provider || 'builtin-local',
+      baseUrl: body.llm?.baseUrl || 'https://api.openai.com/v1',
+      apiKey: body.llm?.apiKey || '',
+      model: body.llm?.model || (body.llm?.provider && body.llm.provider !== 'builtin-local' ? 'gpt-4o-mini' : 'local-autonomous-v1'),
+    },
+  };
+
+  const orch = new AutoResearchOrchestrator({ runId, runDir, config });
+  activeOrchestrators.set(runId, orch);
+
+  orch.on('state', (state) => broadcastSse(runId, 'state', state));
+  orch.on('log', (entry) => broadcastSse(runId, 'log', entry));
+
+  if (body.autoStart !== false) {
+    orch.start({ stepOnly: Boolean(body.stepOnly) });
+  }
+
+  return orch;
+}
+
+export function createServer() {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const parsedUrl = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+      const pathname = parsedUrl.pathname;
+      const method = req.method || 'GET';
+
+      // -------------------- API ROUTES --------------------
+      if (pathname === '/api/health' && method === 'GET') {
+        const gitInfo = GitRepoManager.getGitInfo(true);
+        return sendJson(res, 200, {
+          ok: true,
+          nodeVersion: process.version,
+          git: gitInfo,
+          activeRuns: activeOrchestrators.size,
+        });
+      }
+
+      // Project Root Git Management APIs
+      if (pathname === '/api/project/git' && method === 'GET') {
+        const repo = new GitRepoManager(PROJECT_ROOT);
+        const status = repo.getStatus();
+        const history = status.initialized ? repo.getHistory(30) : { commits: [], failedRefs: [] };
+        return sendJson(res, 200, { status, commits: history.commits });
+      }
+
+      if (pathname === '/api/project/git/init' && method === 'POST') {
+        const repo = new GitRepoManager(PROJECT_ROOT);
+        const status = repo.init({ branch: 'main' });
+        return sendJson(res, 200, { ok: true, status });
+      }
+
+      if (pathname === '/api/project/git/commit' && method === 'POST') {
+        const body = await readBodyJson(req);
+        const msg = String(body.message || '').trim() || `chore: checkpoint ${new Date().toISOString()}`;
+        const repo = new GitRepoManager(PROJECT_ROOT);
+        if (!repo.isGitRepo()) repo.init({ branch: 'main' });
+        const commit = repo.commitAll(msg);
+        return sendJson(res, 200, {
+          ok: true,
+          committed: Boolean(commit),
+          commit,
+          status: repo.getStatus(),
+        });
+      }
+
+      if (pathname === '/api/project/git/show' && method === 'GET') {
+        const ref = parsedUrl.searchParams.get('ref');
+        const repo = new GitRepoManager(PROJECT_ROOT);
+        const detail = repo.showCommit(ref);
+        return sendJson(res, 200, detail);
+      }
+
+      if (pathname === '/api/templates' && method === 'GET') {
+        return sendJson(res, 200, { templates: BUILTIN_TEMPLATES });
+      }
+
+      if (pathname === '/api/runs' && method === 'GET') {
+        return sendJson(res, 200, { runs: listAllRuns() });
+      }
+
+      if (pathname === '/api/runs' && method === 'POST') {
+        const body = await readBodyJson(req);
+        const orch = createRun(body);
+        return sendJson(res, 201, { runId: orch.runId, state: orch.getPublicState() });
+      }
+
+      // Match /api/runs/:runId/...
+      const runMatch = pathname.match(/^\/api\/runs\/([^/]+)(?:\/(.*))?$/);
+      if (runMatch) {
+        const runId = decodeURIComponent(runMatch[1]);
+        const sub = runMatch[2] || '';
+        const ctx = getRunContext(runId);
+        if (!ctx) return sendJson(res, 404, { error: `Run not found: ${runId}` });
+
+        // GET /api/runs/:runId
+        if (sub === '' && method === 'GET') {
+          const state = ctx.orch ? ctx.orch.getPublicState() : ctx.store.readState();
+          const logs = ctx.orch ? ctx.orch.logger.entries : StructuredLogger.readRunLogs(ctx.runDir);
+          const faults = logs.filter((e) => e.fault).map((e) => ({
+            eventId: e.id,
+            seq: e.seq,
+            ts: e.ts,
+            iteration: e.iteration,
+            phase: e.phase,
+            level: e.level,
+            location: e.location,
+            ...e.fault,
+          }));
+          return sendJson(res, 200, {
+            state: { ...state, faultCount: faults.length, logCount: logs.length, live: Boolean(ctx.orch) },
+            faults,
+            memoryMd: ctx.store.readMemoryMarkdown(),
+            resultsTsv: ctx.store.readResultsTsv(),
+            paths: {
+              runDir: ctx.runDir,
+              eventsJsonl: path.join(ctx.runDir, 'events.jsonl'),
+              traceLog: path.join(ctx.runDir, 'trace.log'),
+              memoryMd: ctx.store.memoryMdPath,
+              resultsTsv: ctx.store.tsvPath,
+            },
+          });
+        }
+
+        // Control endpoints: start / pause / step / stop
+        if (['start', 'pause', 'step', 'stop'].includes(sub) && method === 'POST') {
+          if (!ctx.orch) {
+            return sendJson(res, 409, { error: 'This historical run is not attached to a live orchestrator. Create a new run to execute.' });
+          }
+          if (sub === 'start') ctx.orch.start({ stepOnly: false });
+          else if (sub === 'step') ctx.orch.start({ stepOnly: true });
+          else if (sub === 'pause') ctx.orch.pause();
+          else if (sub === 'stop') ctx.orch.stop();
+          return sendJson(res, 200, { ok: true, state: ctx.orch.getPublicState() });
+        }
+
+        // GET /api/runs/:runId/iterations/:iter
+        const iterMatch = sub.match(/^iterations\/(\d+)$/);
+        if (iterMatch && method === 'GET') {
+          const iterNum = Number(iterMatch[1]);
+          const artifacts = ctx.store.readIterationArtifacts(iterNum);
+          if (!artifacts) return sendJson(res, 404, { error: `Artifacts for iteration ${iterNum} not found` });
+          return sendJson(res, 200, { iteration: iterNum, artifacts });
+        }
+
+        // GET /api/runs/:runId/logs
+        if (sub === 'logs' && method === 'GET') {
+          const queryOpts = {
+            level: parsedUrl.searchParams.get('level') || null,
+            phase: parsedUrl.searchParams.get('phase') || null,
+            iteration: parsedUrl.searchParams.get('iteration'),
+            search: parsedUrl.searchParams.get('search') || null,
+            onlyFaults: parsedUrl.searchParams.get('onlyFaults') === 'true',
+            limit: Number(parsedUrl.searchParams.get('limit') || 600),
+          };
+          const logger = ctx.orch ? ctx.orch.logger : new StructuredLogger(ctx.runId, ctx.runDir);
+          const entries = logger.query(queryOpts);
+          return sendJson(res, 200, { total: logger.entries.length, filtered: entries.length, entries });
+        }
+
+        // GET /api/runs/:runId/faults
+        if (sub === 'faults' && method === 'GET') {
+          const logger = ctx.orch ? ctx.orch.logger : new StructuredLogger(ctx.runId, ctx.runDir);
+          return sendJson(res, 200, { faults: logger.getFaults() });
+        }
+
+        // GET /api/runs/:runId/git — Experiment workspace Git repo status, commits & archived failed refs
+        if (sub === 'git' && method === 'GET') {
+          const wsDir = path.join(ctx.runDir, 'workspace');
+          const repo = new GitRepoManager(wsDir);
+          const status = repo.getStatus();
+          const history = status.initialized ? repo.getHistory(60) : { commits: [], failedRefs: [] };
+          return sendJson(res, 200, { status, ...history });
+        }
+
+        // GET /api/runs/:runId/git/show?ref=... — Inspect full git show diff of any commit or failed ref
+        if (sub === 'git/show' && method === 'GET') {
+          const ref = parsedUrl.searchParams.get('ref');
+          const wsDir = path.join(ctx.runDir, 'workspace');
+          const repo = new GitRepoManager(wsDir);
+          const detail = repo.showCommit(ref);
+          return sendJson(res, 200, detail);
+        }
+
+        // GET /api/runs/:runId/events (SSE)
+        if (sub === 'events' && method === 'GET') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+          });
+          res.write(': connected\n\n');
+
+          if (!sseClients.has(ctx.runId)) sseClients.set(ctx.runId, new Set());
+          sseClients.get(ctx.runId).add(res);
+
+          // Send initial state snapshot immediately
+          const initState = ctx.orch ? ctx.orch.getPublicState() : ctx.store.readState();
+          if (initState) {
+            res.write(`event: state\ndata: ${JSON.stringify(initState)}\n\n`);
+          }
+
+          const heartbeat = setInterval(() => {
+            try {
+              res.write(`: ping ${Date.now()}\n\n`);
+            } catch {
+              clearInterval(heartbeat);
+            }
+          }, 15000);
+
+          req.on('close', () => {
+            clearInterval(heartbeat);
+            sseClients.get(ctx.runId)?.delete(res);
+          });
+          return;
+        }
+      }
+
+      // -------------------- STATIC FILES --------------------
+      let relFile = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      const fullPath = path.resolve(PUBLIC_DIR, relFile);
+      if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        return sendJson(res, 404, { error: 'Not Found' });
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    } catch (err) {
+      sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+    }
+  });
+
+  return server;
+}
+
+// Start server when run directly
+const isDirect = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirect) {
+  const port = Number(process.env.PORT || 4173);
+  const host = process.env.HOST || '127.0.0.1';
+  const server = createServer();
+  server.listen(port, host, () => {
+    console.log(`\n=============================================================`);
+    console.log(`  AutoResearch Loop Studio 已启动!`);
+    console.log(`  可视化控制台: http://${host}:${port}`);
+    console.log(`  日志与实验目录: ${RUNS_DIR}`);
+    console.log(`=============================================================\n`);
+  });
+}
