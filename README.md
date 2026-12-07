@@ -59,8 +59,9 @@ node cli.mjs run --template ml-nano-regression --iterations 6
 # 运行混合检索引擎 (BM25F / NDCG@5) 闭环研究（4 轮）
 node cli.mjs run --template hybrid-search-ranker --iterations 4
 
-# 查看某次运行的全部故障根因定位报告
+# 查看某次运行的全部故障根因定位报告 / 导出完整研究总结报告
 node cli.mjs diagnose <runId>
+node cli.mjs report <runId>
 
 # Git 版本管理（项目主仓库 & 每次实验的独立 Git 仓库）
 node cli.mjs git status

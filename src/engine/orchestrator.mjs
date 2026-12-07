@@ -86,6 +86,7 @@ export class AutoResearchOrchestrator extends EventEmitter {
       timeoutMs: Number(config.timeoutMs || 15000),
       targetMetric: config.targetMetric ?? null,
       enableOnlineResearch: config.enableOnlineResearch !== false,
+      autoRepair: config.autoRepair !== false,
       stepDelayMs: Number(config.stepDelayMs ?? 120),
       llm: config.llm || { provider: 'builtin-local' },
       subAgentLlm: config.subAgentLlm || null,
@@ -466,7 +467,7 @@ export class AutoResearchOrchestrator extends EventEmitter {
     const p3Start = Date.now();
     this._updateState({ currentPhase: 'HYPOTHESIZE', phaseTimings });
 
-    const { proposal, critique, leadDecision } = await this.coordinator.coordinateProposalAndCritique({
+    let { proposal, critique, leadDecision, autoRepaired, repairNote } = await this.coordinator.coordinateProposalAndCritique({
       iteration,
       research,
       diagnosis,
@@ -475,7 +476,9 @@ export class AutoResearchOrchestrator extends EventEmitter {
       domain: this.config.domain,
       editableFiles: this.config.editableFiles,
       history: this.state.iterations,
+      autoRepair: this.config.autoRepair,
     });
+    let repairStage = autoRepaired ? 'pre-flight-critic' : null;
     phaseTimings.HYPOTHESIZE = Date.now() - p3Start;
 
     const proposalArtifact = this.memory.saveIterationArtifact(iteration, 'proposal.json', {
@@ -486,11 +489,15 @@ export class AutoResearchOrchestrator extends EventEmitter {
       riskLevel: proposal.riskLevel || 'medium',
       targetFile: proposal.targetFile || this.config.editableFiles[0],
       authorAgent: 'sub-engineer',
+      autoRepaired,
+      repairNote,
     });
     this.memory.saveIterationArtifact(iteration, 'critique.json', {
       ...critique,
       reviewerAgent: 'sub-critic',
       leadDecision,
+      autoRepaired,
+      repairNote,
     });
 
     this.logger.info('HYPOTHESIZE', iteration, 'phase.end', `[代码工程师 + 风控审查官] 假设「${proposal.title}」评审结论: ${critique.verdict} (风险分 ${critique.riskScore}/10)`, {
@@ -591,7 +598,45 @@ export class AutoResearchOrchestrator extends EventEmitter {
     let gitResult = null;
 
     if (!fault && execResult) {
-      const parsed = parseEvaluationOutput(execResult.stdout, this.config);
+      let parsed = parseEvaluationOutput(execResult.stdout, this.config);
+
+      // Runtime Crash Self-Heal Retry: if unexpected crash/explosion happened and autoRepair is enabled, allow 1 hot-fix retry!
+      if ((execResult.exitCode !== 0 || execResult.timedOut || !parsed.ok) && this.config.autoRepair && !autoRepaired) {
+        const firstFault = diagnoseExperimentFailure({
+          phase: 'EXPERIMENT',
+          iteration,
+          command: this.config.evalCommand,
+          execResult,
+          targetFile,
+          unifiedDiff: patchResult?.unifiedDiff || '',
+        });
+        this.logger.warn('EXPERIMENT', iteration, 'sandbox.self_heal_start', `[闭环自愈] 捕获运行时崩溃 (${firstFault.summary})，触发代码工程师自动热修复重试...`, {
+          agentId: 'sub-experimenter',
+          location: firstFault.location,
+        });
+        // Restore clean baseline before applying hotfix
+        this.sandbox.restoreSnapshot(this._championSnapshot);
+        const hotfixed = await this.coordinator.coordinateRuntimeCrashRepair({
+          iteration,
+          proposal,
+          fault: firstFault,
+          stderr: `${execResult.stderr || ''}\n${execResult.stdout || ''}`,
+          editableFiles: this.config.editableFiles,
+        });
+        if (hotfixed?.newCode && hotfixed.newCode !== proposal.newCode) {
+          proposal = hotfixed;
+          autoRepaired = true;
+          repairStage = 'runtime-self-heal';
+          repairNote = hotfixed.repairNote || '运行时堆栈热修复成功';
+          patchResult = this.sandbox.applyPatch(targetFile, proposal.newCode);
+          this.memory.saveIterationArtifact(iteration, 'patch.diff', patchResult.unifiedDiff);
+          execResult = await this.sandbox.runCommand(this.config.evalCommand, { timeoutMs: this.config.timeoutMs });
+          this.memory.saveIterationArtifact(iteration, 'experiment_stdout.log', execResult.stdout);
+          this.memory.saveIterationArtifact(iteration, 'experiment_stderr.log', execResult.stderr);
+          parsed = parseEvaluationOutput(execResult.stdout, this.config);
+        }
+      }
+
       if (execResult.exitCode !== 0 || execResult.timedOut || !parsed.ok) {
         status = 'CRASH';
         fault = diagnoseExperimentFailure({
@@ -817,6 +862,9 @@ export class AutoResearchOrchestrator extends EventEmitter {
       onlineStatus: research.onlineStatus,
       critiqueVerdict: critique.verdict,
       critiqueRiskScore: critique.riskScore,
+      autoRepaired,
+      repairStage,
+      repairNote,
       fault: fault
         ? {
             faultCode: fault.faultCode,

@@ -12,7 +12,11 @@ import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/template
 import { countdown } from './src/submission/deadlines.mjs';
 import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
+import { generateRunReport } from './src/submission/reportGenerator.mjs';
 import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
+
+export const APP_VERSION = '2.2.0';
+const SERVER_STARTED_AT = new Date().toISOString();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -110,6 +114,25 @@ function listAllRuns() {
   return [...items.values()].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
+function removeDirForce(targetDir) {
+  if (!fs.existsSync(targetDir)) return;
+  const makeWritable = (p) => {
+    try {
+      const st = fs.lstatSync(p);
+      if (st.isDirectory()) {
+        for (const entry of fs.readdirSync(p)) {
+          makeWritable(path.join(p, entry));
+        }
+      }
+      fs.chmodSync(p, 0o666);
+    } catch {
+      // ignore
+    }
+  };
+  makeWritable(targetDir);
+  fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+}
+
 function getRunContext(runId) {
   const safeId = path.basename(runId);
   const runDir = path.join(RUNS_DIR, safeId);
@@ -149,6 +172,7 @@ function createRun(body) {
     timeoutMs: Math.max(1000, Math.min(300000, Number(body.timeoutMs || template?.defaultTimeoutMs || 15000))),
     targetMetric: body.targetMetric !== undefined && body.targetMetric !== '' ? Number(body.targetMetric) : null,
     enableOnlineResearch: body.enableOnlineResearch !== false,
+    autoRepair: body.autoRepair !== false,
     stepDelayMs: body.stepDelayMs !== undefined ? Number(body.stepDelayMs) : 220,
     llm: {
       provider: body.llm?.provider || 'builtin-local',
@@ -193,6 +217,9 @@ export function createServer() {
         const gitInfo = GitRepoManager.getGitInfo(true);
         return sendJson(res, 200, {
           ok: true,
+          version: APP_VERSION,
+          startedAt: SERVER_STARTED_AT,
+          pid: process.pid,
           nodeVersion: process.version,
           git: gitInfo,
           activeRuns: activeOrchestrators.size,
@@ -308,6 +335,23 @@ export function createServer() {
               resultsTsv: ctx.store.tsvPath,
             },
           });
+        }
+
+        // DELETE /api/runs/:runId — Remove a completed/stopped historical run
+        if (sub === '' && method === 'DELETE') {
+          if (ctx.orch && ctx.orch.state.status === 'RUNNING') {
+            return sendJson(res, 409, { error: '运行中的任务无法直接删除，请先点击停止。' });
+          }
+          activeOrchestrators.delete(ctx.runId);
+          sseClients.delete(ctx.runId);
+          removeDirForce(ctx.runDir);
+          return sendJson(res, 200, { ok: true, deleted: ctx.runId });
+        }
+
+        // GET /api/runs/:runId/report — Generate & return publication-ready REPORT.md
+        if (sub === 'report' && method === 'GET') {
+          const report = generateRunReport(ctx.runDir);
+          return sendJson(res, 200, report);
         }
 
         // Control endpoints: start / pause / step / stop
@@ -437,12 +481,34 @@ export function createServer() {
 // Start server when run directly
 const isDirect = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirect) {
-  const port = Number(process.env.PORT || 4173);
+  process.on('uncaughtException', (err) => {
+    console.error('[AutoResearch Server] Uncaught Exception (guarded):', err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[AutoResearch Server] Unhandled Rejection (guarded):', reason);
+  });
+
+  let port = Number(process.env.PORT || 4173);
   const host = process.env.HOST || '127.0.0.1';
   const server = createServer();
+  let retries = 0;
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE' && retries < 10) {
+      retries += 1;
+      const nextPort = port + 1;
+      console.warn(`[AutoResearch Server] 端口 ${port} 已被占用，自动切换至端口 ${nextPort}...`);
+      port = nextPort;
+      setTimeout(() => server.listen(port, host), 150);
+      return;
+    }
+    console.error('[AutoResearch Server] 启动失败:', err.message);
+    process.exit(1);
+  });
+
   server.listen(port, host, () => {
     console.log(`\n=============================================================`);
-    console.log(`  AutoResearch Loop Studio 已启动!`);
+    console.log(`  AutoResearch Loop Studio v${APP_VERSION} 已启动!`);
     console.log(`  可视化控制台: http://${host}:${port}`);
     console.log(`  日志与实验目录: ${RUNS_DIR}`);
     console.log(`=============================================================\n`);

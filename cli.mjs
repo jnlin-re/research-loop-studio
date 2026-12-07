@@ -10,6 +10,7 @@ import { ResearchMemoryStore } from './src/engine/memory.mjs';
 import { countdown } from './src/submission/deadlines.mjs';
 import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
+import { generateRunReport } from './src/submission/reportGenerator.mjs';
 import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
 
 const args = process.argv.slice(2);
@@ -71,6 +72,7 @@ async function main() {
         direction: flags.direction || template.direction,
         maxIterations: Number(flags.iterations || template?.defaultMaxIterations || 6),
         enableOnlineResearch: flags.offline ? false : true,
+        autoRepair: flags['no-repair'] ? false : true,
         stepDelayMs: 0,
         llm: {
           provider: flags.provider || 'builtin-local',
@@ -106,6 +108,23 @@ async function main() {
     console.log(`可读追踪日志: ${path.join(runDir, 'trace.log')}`);
     console.log(`长期记忆文档: ${path.join(runDir, 'MEMORY.md')}`);
     console.log(`实验台账 TSV: ${path.join(runDir, 'results.tsv')}`);
+    return;
+  }
+
+  if (cmd === 'report') {
+    const runId = args[1];
+    if (!runId) {
+      console.error('用法: node cli.mjs report <runId>');
+      process.exit(1);
+    }
+    const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+    if (!fs.existsSync(runDir)) {
+      console.error(`未找到运行目录: ${runDir}`);
+      process.exit(1);
+    }
+    const { markdown, reportPath } = generateRunReport(runDir);
+    console.log(markdown);
+    console.log(`\n[已保存完整研究报告至]: ${reportPath}`);
     return;
   }
 
@@ -279,6 +298,7 @@ async function main() {
   node cli.mjs run --template hybrid-search-ranker --iterations 4
   node cli.mjs run --workspace <dir> --editable target.mjs --eval "node eval.mjs" --provider openai-compatible --api-key <key> --model gpt-4o-mini
   node cli.mjs diagnose <runId>
+  node cli.mjs report <runId>
   node cli.mjs agents <runId>
   node cli.mjs deadlines
   node cli.mjs bib verify <file.bib>|--curated [--offline]

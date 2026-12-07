@@ -25,19 +25,54 @@ if ($GlobalNode) {
   exit 1
 }
 
-$env:PORT = "$Port"
+# Clean up any stale AutoResearch server.mjs occupying $Port, or pick the next free port if occupied by another app
+function Resolve-CleanPort([int]$PreferredPort) {
+  $Candidate = $PreferredPort
+  for ($try = 0; $try -lt 20; $try++) {
+    $Conns = Get-NetTCPConnection -LocalPort $Candidate -State Listen -ErrorAction SilentlyContinue
+    if (-not $Conns) {
+      return $Candidate
+    }
+    $KilledStale = $false
+    foreach ($c in $Conns) {
+      $ProcId = $c.OwningProcess
+      if ($ProcId -and $ProcId -gt 4) {
+        $Wmi = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcId" -ErrorAction SilentlyContinue
+        if ($Wmi -and $Wmi.CommandLine -match 'server\.mjs') {
+          Write-Host "Stopping stale AutoResearch server process (PID=$ProcId) on port $Candidate ..." -ForegroundColor Yellow
+          Stop-Process -Id $ProcId -Force -ErrorAction SilentlyContinue
+          $KilledStale = $true
+        }
+      }
+    }
+    if ($KilledStale) {
+      for ($w = 0; $w -lt 15; $w++) {
+        Start-Sleep -Milliseconds 150
+        if (-not (Get-NetTCPConnection -LocalPort $Candidate -State Listen -ErrorAction SilentlyContinue)) {
+          return $Candidate
+        }
+      }
+    }
+    Write-Host "Port $Candidate is in use by another application, trying $($Candidate + 1) ..." -ForegroundColor Yellow
+    $Candidate += 1
+  }
+  return $Candidate
+}
+
+$ActivePort = Resolve-CleanPort -PreferredPort $Port
+$env:PORT = "$ActivePort"
 if ($NeedElectronFlag) {
   $env:ELECTRON_RUN_AS_NODE = "1"
 }
 
 Write-Host "Using runtime: $NodeExe" -ForegroundColor Cyan
-Write-Host "Starting AutoResearch Loop Studio on http://127.0.0.1:$Port ..." -ForegroundColor Green
+Write-Host "Starting AutoResearch Loop Studio on http://127.0.0.1:$ActivePort ..." -ForegroundColor Green
 if (-not $NoBrowser) {
   Start-Job -ScriptBlock {
     param($p)
     Start-Sleep -Seconds 1
     Start-Process "http://127.0.0.1:$p"
-  } -ArgumentList $Port | Out-Null
+  } -ArgumentList $ActivePort | Out-Null
 }
 
 & $NodeExe "server.mjs" 2>&1 | ForEach-Object { $_ }

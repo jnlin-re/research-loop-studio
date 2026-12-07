@@ -9,6 +9,13 @@ import { reviewCodeRisks } from './criticRules.mjs';
  * Built-in Multi-Agent Roster: 1 Lead Coordinator + 5 Specialized Sub-Agents.
  * Inspired by AgentLaboratory (PI/Postdoc/Engineer/Reviewer), AI-Scientist, and RD-Agent.
  */
+const CRASH_CRITICAL_RULES = new Set([
+  'CR-SANDBOX-ESCAPE',
+  'CR-READ-IMMUTABLE',
+  'CR-NEG-MODULO-INDEX',
+  'CR-RLS-NOREG',
+]);
+
 export const AGENT_ROSTER = [
   {
     id: 'lead-coordinator',
@@ -395,6 +402,7 @@ export class MultiAgentCoordinator extends EventEmitter {
     domain,
     editableFiles,
     history,
+    autoRepair = true,
   }) {
     this.setAgentStatus('lead-coordinator', 'WAITING', '调度代码工程师生成方案与补丁...');
 
@@ -428,7 +436,7 @@ export class MultiAgentCoordinator extends EventEmitter {
       },
     });
 
-    const { __busSummary: _ps, __busPayload: _pp, ...proposal } = proposalRes;
+    let { __busSummary: _ps, __busPayload: _pp, ...proposal } = proposalRes;
 
     // Dispatch Sub-Critic to review the engineer's patch before running experiment!
     this.setAgentStatus('lead-coordinator', 'WAITING', '等待风控审查官完成补丁安全与科学评审...');
@@ -459,13 +467,90 @@ export class MultiAgentCoordinator extends EventEmitter {
       },
     });
 
-    const { __busSummary: _cs, __busStatus: _cst, __busPayload: _cp, ...critique } = critiqueRes;
+    let { __busSummary: _cs, __busStatus: _cst, __busPayload: _cp, ...critique } = critiqueRes;
+    let autoRepaired = false;
+    let repairNote = null;
+
+    // Detect crash-critical defects (unbalanced syntax, boundary escape, negative-modulo undefined crash, unclipped high-order blowup, unregularized matrix solve)
+    const hasHighOrderBlowup = (critique.warnings || []).some((w) => /高次幂特征.*缺少梯度裁剪|花括号不匹配|越权风险/.test(w));
+    const hasCriticalRule = (critique.ruleIds || []).some((id) => CRASH_CRITICAL_RULES.has(id));
+    const shouldPreFlightRepair = autoRepair && (!critique.checks?.boundaryOk || !critique.checks?.syntaxBalanced || hasHighOrderBlowup || hasCriticalRule);
+
+    if (shouldPreFlightRepair) {
+      this.postMessage({
+        iteration,
+        phase: 'HYPOTHESIZE',
+        from: 'lead-coordinator',
+        to: 'sub-engineer',
+        type: 'decision',
+        status: 'WARN',
+        summary: `风控拦截打回重修：检测到致命崩溃隐患（${critique.warnings[0]}），要求代码工程师立即在进沙箱前自愈修复！`,
+      });
+
+      const repairedRes = await this.dispatchSubAgent({
+        agentId: 'sub-engineer',
+        iteration,
+        phase: 'HYPOTHESIZE',
+        taskSummary: `根据风控官审查意见自动修复「${proposal.title}」的崩溃/越界缺陷`,
+        workFn: async () => {
+          const fixed = await this.subClient.repairProposal({
+            proposal,
+            critique,
+            editableFiles,
+            iteration,
+            logger: this.logger,
+          });
+          return {
+            ...fixed,
+            __busSummary: `已完成前置自愈修复：${fixed.repairNote}`,
+            __busPayload: { repairNote: fixed.repairNote },
+          };
+        },
+      });
+
+      const { __busSummary: _fps, __busPayload: _fpp, ...fixedProposal } = repairedRes;
+      if (fixedProposal.newCode && fixedProposal.newCode !== proposal.newCode) {
+        const initialWarnings = critique.warnings;
+        proposal = fixedProposal;
+        autoRepaired = true;
+        repairNote = fixedProposal.repairNote;
+
+        // Re-run Sub-Critic verification on the repaired patch
+        const recheckRes = await this.dispatchSubAgent({
+          agentId: 'sub-critic',
+          iteration,
+          phase: 'HYPOTHESIZE',
+          taskSummary: `复审自愈修复后的补丁「${proposal.title}」`,
+          workFn: async () => {
+            const reReview = await this._runCriticReview({
+              proposal,
+              editableFiles,
+              memoryMd,
+              history,
+              iteration,
+            });
+            return {
+              ...reReview,
+              initialWarnings,
+              autoRepaired: true,
+              repairNote,
+              __busStatus: reReview.verdict === 'APPROVE' ? 'OK' : 'WARN',
+              __busSummary: `[复审 ${reReview.verdict}] 自愈修复校验通过 (风险分降至 ${reReview.riskScore}/10)`,
+              __busPayload: { verdict: reReview.verdict, riskScore: reReview.riskScore },
+            };
+          },
+        });
+        const { __busSummary: _rcs, __busStatus: _rcst, __busPayload: _rcp, ...reCritique } = recheckRes;
+        critique = reCritique;
+      }
+    }
 
     // Lead Coordinator makes final arbitration decision
     this.setAgentStatus('lead-coordinator', 'WORKING', '主协调官仲裁审查结论并批准进入隔离沙箱实验');
-    const leadDecision =
-      critique.verdict === 'CAUTION'
-        ? `风控审查官标记高风险 (${critique.warnings.join('；')})；主协调官批准在隔离沙箱与 Git Ratchet 保护下进行探索性验证，失败则自动回滚。`
+    const leadDecision = autoRepaired
+      ? `风控官前置拦截崩溃隐患并由代码工程师完成闭环自愈（${repairNote}），复审风险 ${critique.riskScore}/10，批准进入沙箱评测。`
+      : critique.verdict === 'CAUTION'
+        ? `风控审查官标记探索风险 (${critique.warnings.join('；')})；主协调官批准在隔离沙箱与 Git Ratchet 保护下进行消融验证。`
         : `风控审查通过 (${critique.verdict})，主协调官批准进入隔离沙箱实验阶段。`;
 
     this.postMessage({
@@ -476,16 +561,54 @@ export class MultiAgentCoordinator extends EventEmitter {
       type: 'decision',
       status: critique.verdict === 'CAUTION' ? 'WARN' : 'OK',
       summary: leadDecision,
-      payload: { verdict: critique.verdict, riskScore: critique.riskScore },
+      payload: { verdict: critique.verdict, riskScore: critique.riskScore, autoRepaired },
     });
 
     this.logger.info('HYPOTHESIZE', iteration, 'agent.lead_arbitration', `主协调官仲裁: ${leadDecision}`, {
       agentId: 'lead-coordinator',
-      data: { critiqueVerdict: critique.verdict, riskScore: critique.riskScore },
+      data: { critiqueVerdict: critique.verdict, riskScore: critique.riskScore, autoRepaired },
     });
 
     this.setAgentStatus('lead-coordinator', 'IDLE', null);
-    return { proposal, critique, leadDecision };
+    return { proposal, critique, leadDecision, autoRepaired, repairNote };
+  }
+
+  /**
+   * Post-Crash Runtime Self-Healing: if an unexpected runtime crash occurs in sandbox, dispatch Sub-Engineer once to hot-fix.
+   */
+  async coordinateRuntimeCrashRepair({ iteration, proposal, fault, stderr, editableFiles }) {
+    this.postMessage({
+      iteration,
+      phase: 'EXPERIMENT',
+      from: 'sub-experimenter',
+      to: 'lead-coordinator',
+      type: 'alert',
+      status: 'WARN',
+      summary: `沙箱捕获运行时异常 (${fault.summary})，请求启动单轮热修复重试`,
+    });
+
+    const repairedRes = await this.dispatchSubAgent({
+      agentId: 'sub-engineer',
+      iteration,
+      phase: 'EXPERIMENT',
+      taskSummary: `针对运行时堆栈故障 [${fault.category}] 进行热修复重试`,
+      workFn: async () => {
+        const fixed = await this.subClient.repairProposal({
+          proposal,
+          fault,
+          stderr,
+          editableFiles,
+          iteration,
+          logger: this.logger,
+        });
+        return {
+          ...fixed,
+          __busSummary: `已提交崩溃热修复补丁：${fixed.repairNote}`,
+        };
+      },
+    });
+    const { __busSummary: _s, ...fixedProposal } = repairedRes;
+    return fixedProposal;
   }
 
   /**

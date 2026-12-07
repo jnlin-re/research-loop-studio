@@ -52,7 +52,15 @@ async function api(url, opts = {}) {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
   });
-  const data = await res.json();
+  const text = await res.text();
+  let data = {};
+  if (text.trim()) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`接口返回非 JSON 响应 (${res.status}): ${text.slice(0, 120)}`);
+    }
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -153,6 +161,11 @@ async function selectRun(runId) {
   appState.activeRunId = runId;
   appState.iterCache.clear();
   appState.selectedIter = null;
+  appState.runAgents = null;
+  appState.runGit = null;
+  $('gitShowRef').textContent = '点击左侧任意 Commit 或归档 Ref';
+  $('gitShowStat').textContent = '';
+  $('gitShowPatch').textContent = '选择左侧的提交记录查看完整的 git diff 变更内容。';
   $('welcomePane').classList.add('hidden');
   $('dashboardPane').classList.remove('hidden');
 
@@ -208,14 +221,23 @@ function connectSse(runId) {
 
   es.addEventListener('state', async (ev) => {
     const state = JSON.parse(ev.data);
+    const prevIter = appState.runData?.state?.currentIteration;
+    const prevStatus = appState.runData?.state?.status;
+    const prevDoneLen = appState.runData?.state?.iterations?.length || 0;
+    const nextDoneLen = state.iterations?.length || 0;
+
     if (appState.runData) {
       appState.runData.state = { ...appState.runData.state, ...state, live: true };
+      renderDashboard();
     }
-    // Refresh full artifacts/faults/memory when an iteration completes or status changes
-    await refreshActiveRunData();
-    await refreshRunAgents();
-    await refreshRunGit();
-    await loadRuns();
+
+    // Only hit full REST endpoints when an iteration finishes, starts, or run status transitions (prevents 150+ redundant requests)
+    if (prevIter !== state.currentIteration || prevStatus !== state.status || prevDoneLen !== nextDoneLen) {
+      await refreshActiveRunData();
+      await refreshRunAgents();
+      await refreshRunGit();
+      await loadRuns();
+    }
   });
 
   es.addEventListener('agents', (ev) => {
@@ -321,7 +343,12 @@ function renderDashboard() {
   const keepCnt = iters.filter((x) => x.status === 'KEEP').length;
   const discCnt = iters.filter((x) => x.status === 'DISCARD').length;
   const crashCnt = iters.filter((x) => x.status === 'CRASH').length;
+  const repairCnt = iters.filter((x) => x.autoRepaired).length;
   $('kpiRatchet').textContent = `${keepCnt} / ${discCnt} / ${crashCnt}`;
+  $('btnDeleteRun').disabled = isLive && isRunning;
+  if (repairCnt > 0) {
+    $('kpiRatchet').title = `其中 ${repairCnt} 轮经过风控前置拦截与自动自愈修复`;
+  }
   $('kpiFaults').textContent = faults.length;
   $('tabFaultBadge').textContent = faults.length;
 
@@ -573,7 +600,8 @@ function renderIterSelector(state) {
     .map((it) => {
       const act = it.iteration === appState.selectedIter ? 'active' : '';
       const shaHint = it.gitCommitSha ? ` · ${it.gitCommitSha.slice(0, 7)}` : '';
-      return `<button class="iter-pill ${act}" data-iter="${it.iteration}">#${it.iteration} ${it.status}${shaHint}</button>`;
+      const healHint = it.autoRepaired ? ' 🛠️自愈' : '';
+      return `<button class="iter-pill ${act}" data-iter="${it.iteration}">#${it.iteration} ${it.status}${healHint}${shaHint}</button>`;
     })
     .join('');
 
@@ -675,7 +703,9 @@ function renderInspectorArtifacts(iterNum, a) {
           a.critique
             ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;">
                  <span class="pill ${a.critique.verdict === 'APPROVE' ? 'pill-keep' : 'pill-discard'}">风控官: ${escapeHtml(a.critique.verdict)} (${a.critique.riskScore}/10)</span>
+                 ${a.critique.autoRepaired ? `<span class="pill pill-info">🛠️ 闭环自愈已修复</span>` : ''}
                  <div style="margin-top:4px;">${escapeHtml(a.critique.summary || '')}</div>
+                 ${a.critique.repairNote ? `<div style="margin-top:3px;color:var(--keep);"><strong>自愈修复内容：</strong>${escapeHtml(a.critique.repairNote)}</div>` : ''}
                  <div class="muted" style="margin-top:3px;">主协调官仲裁：${escapeHtml(a.critique.leadDecision || '')}</div>
                </div>`
             : ''
@@ -1184,6 +1214,7 @@ function bindEvents() {
       maxIterations: Number($('formMaxIter').value || 6),
       targetMetric: $('formTargetMetric').value.trim() || undefined,
       enableOnlineResearch: $('formOnlineResearch').checked,
+      autoRepair: $('formAutoRepair').checked,
       stepOnly: $('formStepMode').checked,
       autoStart: true,
       llm: {
@@ -1309,6 +1340,57 @@ function bindSubmissionEvents() {
     }
   });
   $('btnDiscCopy').addEventListener('click', () => navigator.clipboard?.writeText($('discOut').textContent));
+
+  // Report export & Delete run handlers
+  const closeReport = () => $('reportModal').classList.add('hidden');
+  $('btnCloseReport').addEventListener('click', closeReport);
+  $('reportBackdrop').addEventListener('click', closeReport);
+
+  $('btnExportReport').addEventListener('click', async () => {
+    if (!appState.activeRunId) return;
+    $('reportModal').classList.remove('hidden');
+    $('reportMarkdownBox').textContent = '正在汇总实验台账、多智能体协同记录与 Git Diff...';
+    try {
+      const res = await api(`/api/runs/${encodeURIComponent(appState.activeRunId)}/report`);
+      $('reportPathHint').textContent = `已落盘: ${res.reportPath}`;
+      $('reportMarkdownBox').textContent = res.markdown;
+    } catch (err) {
+      $('reportMarkdownBox').textContent = `生成报告失败: ${err.message}`;
+    }
+  });
+
+  $('btnCopyReport').addEventListener('click', () => {
+    navigator.clipboard?.writeText($('reportMarkdownBox').textContent);
+  });
+
+  $('btnDownloadReport').addEventListener('click', () => {
+    const blob = new Blob([$('reportMarkdownBox').textContent || ''], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${appState.activeRunId || 'autoresearch'}_REPORT.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  $('btnDeleteRun').addEventListener('click', async () => {
+    if (!appState.activeRunId) return;
+    if (!confirm(`确定删除运行记录 ${appState.activeRunId} 及其实验沙箱目录吗？`)) return;
+    try {
+      await api(`/api/runs/${encodeURIComponent(appState.activeRunId)}`, { method: 'DELETE' });
+      appState.activeRunId = null;
+      appState.runData = null;
+      await loadRuns();
+      if (appState.runs.length > 0) {
+        await selectRun(appState.runs[0].runId);
+      } else {
+        $('dashboardPane').classList.add('hidden');
+        $('welcomePane').classList.remove('hidden');
+      }
+    } catch (err) {
+      alert(`删除失败: ${err.message}`);
+    }
+  });
 }
 bindSubmissionEvents();
 

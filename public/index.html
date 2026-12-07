@@ -95,7 +95,13 @@
                 </div>
                 <h2 id="runTitle">—</h2>
               </div>
-              <div class="run-paths" id="runPathsBar"></div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button id="btnExportReport" class="btn btn-secondary btn-sm" title="生成并导出完整 Markdown 研究总结报告">📄 导出研究报告</button>
+                  <button id="btnDeleteRun" class="btn btn-ghost btn-sm" title="删除此历史运行记录">🗑️ 删除记录</button>
+                </div>
+                <div class="run-paths" id="runPathsBar"></div>
+              </div>
             </div>
 
             <div class="kpi-grid">
@@ -417,6 +423,11 @@
             <input id="formOnlineResearch" type="checkbox" checked /> 启用 arXiv / GitHub 实时在线调研（失败自动降级本地库）
           </label>
           <label class="checkbox-inline">
+            <input id="formAutoRepair" type="checkbox" checked /> 启用风控前置拦截与崩溃自动自愈（防实验崩溃）
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="checkbox-inline">
             <input id="formStepMode" type="checkbox" /> 单步模式（每完成 1 轮自动暂停供人工审查）
           </label>
         </div>
@@ -464,6 +475,27 @@
         <div id="discWhere" class="muted" style="font-size:11.5px;"></div>
         <pre id="discOut" class="code-box" style="max-height:260px;">选择一个 run 并点击“生成 LaTeX”。</pre>
         <div class="muted" style="font-size:11.5px;">人工核验相关表述被刻意留成 [AUTHORS TO CONFIRM] 占位符：披露内容只应陈述真实发生的事实。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report Export Modal -->
+  <div id="reportModal" class="modal hidden">
+    <div class="modal-backdrop" id="reportBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>📄 闭环研究总结报告 (REPORT.md)</h3>
+        <button id="btnCloseReport" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="reportPathHint" class="muted mono" style="font-size:11.5px;"></span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btnCopyReport" class="btn btn-secondary btn-sm">复制 Markdown</button>
+            <button type="button" id="btnDownloadReport" class="btn btn-primary btn-sm">⬇ 下载 REPORT.md</button>
+          </div>
+        </div>
+        <pre id="reportMarkdownBox" class="code-box" style="max-height:520px;"></pre>
       </div>
     </div>
   </div>
