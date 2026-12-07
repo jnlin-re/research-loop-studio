@@ -1,4 +1,5 @@
-import { createGenericFault, FAULT_CATEGORIES } from './diagnostics.mjs';
+﻿import { createGenericFault, FAULT_CATEGORIES } from './diagnostics.mjs';
+import { nextLadderProposal } from './ladders/index.mjs';
 
 /**
  * Dual-Mode Research Agent Brain:
@@ -133,6 +134,31 @@ export class ResearchAgentClient {
       return queries[(iteration - 1) % queries.length];
     }
 
+    if (domain === 'wam-icml') {
+      const queries = [
+        { query: 'recursive least squares fast weights test-time training video world model memory', focus: '调研 TTT / 闭式 RLS 快权重作为流式视频世界模型的位姿键控空间记忆' },
+        { query: 'unbounded KV cache memory growth streaming video generation', focus: '调研全帧缓存/KV 缓存的内存线性增长风险与有界记忆方案' },
+        { query: 'robust recursive least squares outlier rejection occlusion confidence weighting', focus: '调研遮挡/离群观测下的鲁棒加权 RLS 与置信度门控' },
+        { query: 'rigid body contact physics prior non-penetration video world model', focus: '调研接触阶段刚体运动平滑先验与非穿透约束' },
+        { query: 'ill-conditioned normal equations Tikhonov regularization high-order Fourier features', focus: '调研高阶 Fourier 特征法方程的病态条件数与正则化必要性' },
+        { query: 'adaptive denoising steps uncertainty coarse-to-fine video diffusion latency', focus: '调研不确定度驱动的自适应去噪步数分配与实时延迟预算' },
+        { query: 'video prediction policy decoupled intermediate representation action head routing', focus: '调研 VPP 式解耦中间层表征到动作头的多层路由权重' },
+      ];
+      return queries[(iteration - 1) % queries.length];
+    }
+
+    if (domain === 'edge-cloud') {
+      const queries = [
+        { query: 'latent delta saliency quantization edge cloud collaborative inference bandwidth', focus: '调研边-云协同推理中的潜变量压缩、显著性量化与速率控制' },
+        { query: 'deadline-aware batching GPU inference serving multiple clients tail latency', focus: '调研截止期感知的动态批处理与 GPU 推理服务尾延迟控制' },
+        { query: 'speculative control extrapolation network jitter teleoperation packet loss', focus: '调研网络抖动/丢包下的推测控制与外推回退' },
+        { query: 'aggressive compression control fidelity tradeoff robot teleoperation', focus: '调研激进压缩对控制保真度的影响边界' },
+        { query: 'damped extrapolation predictor delayed feedback robot control', focus: '调研带阻尼的轨迹外推与延迟反馈控制' },
+        { query: 'tail latency P99 load shedding admission control inference serving', focus: '调研过期请求丢弃、准入控制与 P99 尾延迟调优' },
+      ];
+      return queries[(iteration - 1) % queries.length];
+    }
+
     return {
       query: 'autonomous research loop algorithm optimization benchmark',
       focus: '基于当前代码与历史评测结果，调研目标系统的核心性能瓶颈与改进文献',
@@ -257,6 +283,43 @@ export class ResearchAgentClient {
           evidence: `当前 NDCG@5=${currentEval.primaryMetric?.toFixed?.(4)}`,
         });
       }
+    } else if (domain === 'wam-icml') {
+      const sec = currentEval.secondary || {};
+      if (!/ridge|tikhonov|rls/i.test(code)) {
+        bottlenecks.push({ id: 'B1', severity: 'high', area: '空间记忆 (Revisit / Occlusion Memory)', description: '记忆只是短滑窗缓存，镜头移开后即遗忘；重访与遮挡读出缺乏位姿键控的持久快权重。', evidence: `revisitRecall=${sec.revisitRecall}, occlusionRecall=${sec.occlusionRecall}` });
+      }
+      if (/ridge|rls/i.test(code) && !/confidence/i.test(code)) {
+        bottlenecks.push({ id: 'B2', severity: 'high', area: '遮挡污染 (Occluder Robustness)', description: '遮挡帧以低置信度给出“合理但错误”的视角，被未加门控的记忆吸收，使下游动作解码产生系统偏差。', evidence: `stageSuccessRate=${sec.stageSuccessRate}, meanActionErr=${sec.meanActionErr}` });
+      }
+      if (!/createContactTracker|Math\.max\(0,\s*obs\[2\]\)/.test(code)) {
+        bottlenecks.push({ id: 'B3', severity: 'high', area: '接触物理一致性 (Contact Physics)', description: '接触阶段直接使用带噪观测，缺乏刚体运动先验与非穿透约束，出现穿桌 (z<0) 与抖动。', evidence: `penetrationRate=${sec.penetrationRate}, contactRmsM=${sec.contactRmsM}, contactConsistency=${sec.contactConsistency}` });
+      }
+      if (/createContactTracker/.test(code) && !/uncertaintyThreshold/.test(code)) {
+        bottlenecks.push({ id: 'B4', severity: 'medium', area: '去噪步数分配 (Compute Allocation)', description: '去噪步数固定，自由运动阶段浪费延迟预算而接触阶段迭代不足。', evidence: `contactMeanLatencyMs=${sec.contactMeanLatencyMs} (门槛 11ms), contactRmsM=${sec.contactRmsM}` });
+      }
+      if (/layerWeights:\s*\[\s*1\s*\/\s*3/.test(code)) {
+        bottlenecks.push({ id: 'B5', severity: 'high', area: '解耦多层路由 (Layer Routing / Action Bias)', description: '三层去噪潜特征被等权融合，最深层平滑但被系统性收缩，导致冻结动作头目标幅值偏低——视频好看但动作不准。', evidence: `meanActionErr=${sec.meanActionErr}, stageSuccessRate=${sec.stageSuccessRate}` });
+      }
+      if (bottlenecks.length === 0) {
+        bottlenecks.push({ id: 'B6', severity: 'low', area: '精细调参 (Fine-tuning)', description: '记忆、物理先验、计算分配与路由均已就位，剩余误差来自接触阶段观测噪声下限。', evidence: `composite=${currentEval.primaryMetric}, contactConsistency=${sec.contactConsistency}` });
+      }
+    } else if (domain === 'edge-cloud') {
+      const sec = currentEval.secondary || {};
+      if (!/saliency/.test(code)) {
+        bottlenecks.push({ id: 'B1', severity: 'high', area: '上行带宽 (Latent Payload)', description: '每帧 96 KB 潜变量原样上传，共享上行链路在 WAN/多臂场景饱和并排队。', evidence: `bandwidthReduction=${sec.bandwidthReduction}, sloAttainment=${sec.sloAttainment}` });
+      }
+      if (!/deadlineT/.test(code)) {
+        bottlenecks.push({ id: 'B2', severity: 'high', area: '云端 GPU 调度 (Batching & Deadlines)', description: '云端以 FIFO 单请求服务，无批处理、无合并、无截止期感知，多臂并发时队列无限增长，SLO 崩塌。', evidence: `sloAttainment=${sec.sloAttainment}, effectiveThroughput=${sec.effectiveThroughput}` });
+      }
+      if (!/slopeWindow|dampingS/.test(code)) {
+        bottlenecks.push({ id: 'B3', severity: 'high', area: '链路中断期控制 (Speculative Rollout)', description: '计划块耗尽（切换黑窗/丢包）后边缘端仅保持最后动作，轨迹误差随中断时长线性增长。', evidence: `rmsTrackingErrorM=${sec.rmsTrackingErrorM}, trajectoryFidelity=${sec.trajectoryFidelity}` });
+      }
+      if (/slopeWindow/.test(code) && !/staleDropMs:\s*80/.test(code)) {
+        bottlenecks.push({ id: 'B4', severity: 'medium', area: '尾延迟控制 (P99 Tail)', description: '过期请求丢弃阈值与 AIMD 回退触发点偏保守，P99 尾延迟仍有压缩空间。', evidence: `p99EndToEndMs=${sec.p99EndToEndMs}, sloAttainment=${sec.sloAttainment}` });
+      }
+      if (bottlenecks.length === 0) {
+        bottlenecks.push({ id: 'B5', severity: 'low', area: '联合参数微调', description: '压缩、批调度、推测滚动均已就位，剩余收益来自参数精调。', evidence: `score=${currentEval.primaryMetric}, p99=${sec.p99EndToEndMs}` });
+      }
     } else {
       bottlenecks.push({
         id: 'B1',
@@ -308,6 +371,10 @@ export class ResearchAgentClient {
     }
     if (domain === 'ir') {
       return buildLocalIrProposal({ iteration, currentCode, targetFile, history, diagnosis });
+    }
+
+    if (domain === 'wam-icml' || domain === 'edge-cloud') {
+      return nextLadderProposal(domain, history, targetFile);
     }
 
     throw new Error('Custom workspace requires a real LLM provider (e.g., openai-compatible / anthropic) configured in settings.');
@@ -1346,3 +1413,4 @@ export function rank(query, index, topK = 5) {
     newCode: nextStage.code,
   };
 }
+

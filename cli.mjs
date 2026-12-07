@@ -1,4 +1,4 @@
-import path from 'node:path';
+﻿import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { AutoResearchOrchestrator } from './src/engine/orchestrator.mjs';
@@ -7,6 +7,10 @@ import { StructuredLogger } from './src/logger/structuredLogger.mjs';
 import { GitRepoManager } from './src/engine/gitManager.mjs';
 import { MultiAgentCoordinator } from './src/engine/multiAgent.mjs';
 import { ResearchMemoryStore } from './src/engine/memory.mjs';
+import { countdown } from './src/submission/deadlines.mjs';
+import { verifyBibtex } from './src/submission/bibVerifier.mjs';
+import { buildDisclosure } from './src/submission/disclosure.mjs';
+import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0] || 'help';
@@ -129,6 +133,66 @@ async function main() {
     return;
   }
 
+  if (cmd === 'deadlines') {
+    const cd = countdown(new Date());
+    console.log(`\n2027 顶会投稿倒计时 (AoE = UTC-12, 当前 ${cd.now})\n`);
+    for (const v of cd.venues) {
+      console.log(`${v.name}  [${v.track}]  ${v.site}`);
+      for (const m of v.milestones) {
+        const left = m.remainingMs < 0 ? `已过 ${-m.days} 天` : `剩余 ${m.days} 天 ${m.hours} 小时`;
+        console.log(`  - ${m.label.padEnd(20)} ${m.date} AoE  ${left.padEnd(16)} [${m.urgency}]  来源: ${m.verified}`);
+      }
+      console.log(`  AI 披露: ${v.aiPolicy}\n`);
+    }
+    if (cd.next) console.log(`最近节点: ${cd.next.venue} · ${cd.next.label} (${cd.next.date} AoE, 剩余 ${cd.next.days} 天)`);
+    return;
+  }
+
+  if (cmd === 'bib') {
+    if (args[1] !== 'verify') {
+      console.error('用法: node cli.mjs bib verify <file.bib> [--offline]   |   node cli.mjs bib verify --curated [--offline]');
+      process.exit(1);
+    }
+    const bflags = parseFlags(args.slice(2));
+    let text;
+    if (bflags.curated) text = curatedToBibtex();
+    else {
+      const file = args.slice(2).find((a) => !a.startsWith('--'));
+      if (!file || !fs.existsSync(file)) {
+        console.error('请提供存在的 .bib 文件路径，或使用 --curated 验证系统内置文献库');
+        process.exit(1);
+      }
+      text = fs.readFileSync(file, 'utf8');
+    }
+    const report = await verifyBibtex(text, { offline: Boolean(bflags.offline) });
+    console.log(`\nBib 验真报告 (${report.offline ? '离线' : '联网 arXiv/Crossref'}): ` + JSON.stringify(report.counts));
+    for (const r of report.results) {
+      const icon = { verified: '✔', mismatch: '✗', not_found: '✗', suspicious: '✗', unverified: '?' }[r.status] || '?';
+      console.log(`  ${icon} [${r.status.padEnd(10)}] ${r.key}  ${r.title.slice(0, 80)}`);
+      for (const is of r.issues) console.log(`        ${is}`);
+    }
+    process.exitCode = report.ok ? 0 : 2;
+    return;
+  }
+
+  if (cmd === 'disclosure') {
+    const runId = args[1];
+    const dflags = parseFlags(args.slice(2));
+    if (!runId) {
+      console.error('用法: node cli.mjs disclosure <runId> --venue icml|icdcs [--out file.tex]');
+      process.exit(1);
+    }
+    const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+    const out = buildDisclosure(runDir, dflags.venue === 'icdcs' ? 'icdcs' : 'icml');
+    console.log(`\n# ${out.where}\n`);
+    console.log(out.latex);
+    if (dflags.out && dflags.out !== true) {
+      fs.writeFileSync(dflags.out, out.latex, 'utf8');
+      console.log(`已写入 ${dflags.out}`);
+    }
+    return;
+  }
+
   if (cmd === 'agents') {
     const runId = args[1];
     if (!runId) {
@@ -216,6 +280,9 @@ async function main() {
   node cli.mjs run --workspace <dir> --editable target.mjs --eval "node eval.mjs" --provider openai-compatible --api-key <key> --model gpt-4o-mini
   node cli.mjs diagnose <runId>
   node cli.mjs agents <runId>
+  node cli.mjs deadlines
+  node cli.mjs bib verify <file.bib>|--curated [--offline]
+  node cli.mjs disclosure <runId> --venue icml|icdcs [--out file.tex]
   node cli.mjs git status
   node cli.mjs git commit "<message>"
   node cli.mjs git log [runId]
@@ -227,3 +294,4 @@ main().catch((err) => {
   console.error('CLI Error:', err);
   process.exit(1);
 });
+

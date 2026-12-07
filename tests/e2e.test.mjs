@@ -1,9 +1,12 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer } from '../server.mjs';
 import { ExperimentSandbox } from '../src/engine/sandbox.mjs';
 import { getTemplateById, PROJECT_ROOT } from '../src/templates.mjs';
+import { reviewCodeRisks } from '../src/engine/criticRules.mjs';
+import { parseBibtex, verifyBibtex } from '../src/submission/bibVerifier.mjs';
+import { aoeDeadlineMs, countdown } from '../src/submission/deadlines.mjs';
 
 async function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -67,7 +70,7 @@ async function runTests() {
 
     const tplRes = await fetch(`${baseUrl}/api/templates`);
     const { templates } = await tplRes.json();
-    assert.equal(templates.length, 2, 'Should expose 2 built-in templates');
+    assert.equal(templates.length, 4, 'Should expose 4 built-in templates (2 legacy + ICML 2027 + ICDCS 2027 tracks)');
 
     const rosterRes = await fetch(`${baseUrl}/api/agents/roster`);
     const { roster } = await rosterRes.json();
@@ -194,6 +197,123 @@ async function runTests() {
     );
     assert.ok(irStatuses.includes('DISCARD'), 'IR strict-AND ablation should regress and be rolled back');
 
+    // ======================= 2027 venue tracks =======================
+    console.log('5. Executing ICML 2027 track (streaming WAM inference) multi-agent closed loop...');
+    const mkRun = async (templateId, maxIterations) => {
+      const r = await fetch(`${baseUrl}/api/runs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ templateId, maxIterations, enableOnlineResearch: false, stepDelayMs: 5, autoStart: true }),
+      });
+      assert.equal(r.status, 201);
+      return (await r.json()).runId;
+    };
+    const aRunId = await mkRun('icml2027-streaming-wam-inference', 7);
+    const aRes = await waitForRunCompletion(baseUrl, aRunId, 60000);
+    assert.equal(aRes.state.status, 'COMPLETED');
+    const aStat = aRes.state.iterations.map((i) => i.status);
+    console.log(`   Track A: ${aRes.state.baselineMetric} -> ${aRes.state.bestMetric}; statuses ${aStat.join(', ')}`);
+    assert.deepEqual(aStat, ['KEEP', 'DISCARD', 'KEEP', 'KEEP', 'DISCARD', 'KEEP', 'KEEP']);
+    assert.ok(aRes.state.baselineMetric < 0.15 && aRes.state.bestMetric > 0.75, 'Track A should climb from <0.15 to >0.75');
+    const aReg = aRes.faults.filter((f) => f.category === 'METRIC_REGRESSION');
+    assert.equal(aReg.length, 2);
+    assert.ok(aReg.some((f) => /unbounded cache growth/.test(f.rootCause)), 'Iter 2 must be fused by the memory gate and say why');
+    const aAgents = await (await fetch(`${baseUrl}/api/runs/${aRunId}/agents`)).json();
+    assert.ok(aAgents.multiAgent.agents.find((a) => a.id === 'sub-critic').warnings >= 2, 'critic must pre-flag the two risky proposals');
+    const aStage5 = await (await fetch(`${baseUrl}/api/runs/${aRunId}/iterations/5`)).json();
+    assert.ok(aStage5.artifacts.critique.ruleIds.includes('CR-RLS-NOREG'), 'iter 5 critique must cite the missing-regularisation rule');
+    const aGit = await (await fetch(`${baseUrl}/api/runs/${aRunId}/git`)).json();
+    assert.equal(aGit.failedRefs.length, 2);
+    assert.equal(aGit.status.clean, true);
+
+    console.log('6. Executing ICDCS 2027 track (edge-cloud WAM scheduling) multi-agent closed loop...');
+    const bRunId = await mkRun('icdcs2027-edge-cloud-wam', 6);
+    const bRes = await waitForRunCompletion(baseUrl, bRunId, 60000);
+    assert.equal(bRes.state.status, 'COMPLETED');
+    const bStat = bRes.state.iterations.map((i) => i.status);
+    console.log(`   Track B: ${bRes.state.baselineMetric} -> ${bRes.state.bestMetric}; statuses ${bStat.join(', ')}`);
+    assert.deepEqual(bStat, ['KEEP', 'KEEP', 'CRASH', 'DISCARD', 'KEEP', 'KEEP']);
+    assert.ok(bRes.state.bestMetric > 0.7 && bRes.state.baselineMetric < 0.25);
+    const crash = bRes.faults.find((f) => f.category === 'RUNTIME_EXCEPTION');
+    assert.ok(crash && /edge_cloud_scheduler\.mjs$/.test(crash.location.file) && Number.isInteger(crash.location.line), 'crash must be localised to file:line');
+    const bStage3 = await (await fetch(`${baseUrl}/api/runs/${bRunId}/iterations/3`)).json();
+    assert.ok(bStage3.artifacts.critique.ruleIds.includes('CR-NEG-MODULO-INDEX'), 'critic must pre-flag the ring-buffer bug');
+
+    console.log('7. Static critic rules: positives and negatives...');
+    const bad = (code) => reviewCodeRisks(code).ruleIds;
+    assert.ok(bad("import fs from 'node:fs'; export const x = 1;").includes('CR-SANDBOX-ESCAPE'));
+    assert.ok(bad('const m = Math.random(); export {m};').includes('CR-SEED-TAMPER'));
+    assert.ok(bad('const slo = 1000; export {slo};').includes('CR-THRESHOLD-TAMPER'));
+    assert.ok(bad("import { loadDataset } from './eval.mjs';").includes('CR-READ-IMMUTABLE'));
+    assert.ok(bad('function solve(A){ /* ridge? no */ return A; }').includes('CR-RLS-NOREG'), 'comment text must not count as regularisation');
+    assert.ok(bad('const ridgeDelta = 0.05; function solve(A){ return A; }').every((id) => id !== 'CR-RLS-NOREG'));
+    assert.ok(bad('const frames = []; export function f(x){ frames.push(x); }').includes('CR-UNBOUNDED-GROWTH'));
+    assert.ok(bad('const frames = []; export function f(x){ frames.push(x); if (frames.length > 8) frames.shift(); }').every((id) => id !== 'CR-UNBOUNDED-GROWTH'));
+    for (const tpl of ['icml2027-streaming-wam-inference', 'icdcs2027-edge-cloud-wam']) {
+      const t = getTemplateById(tpl);
+      const base = fs.readFileSync(path.join(t.sourceWorkspaceDir, t.editableFiles[0]), 'utf8');
+      assert.deepEqual(bad(base), [], `${tpl} baseline must be clean under the critic rules`);
+    }
+    const sbA = new ExperimentSandbox({
+      sourceWorkspaceDir: getTemplateById('icml2027-streaming-wam-inference').sourceWorkspaceDir,
+      runWorkspaceDir: path.join(PROJECT_ROOT, 'runs', '_test_sandbox_guard_a'),
+      editableFiles: ['streaming_wam_engine.mjs'],
+    });
+    sbA.prepare();
+    for (const f of ['eval.mjs', 'world.mjs', 'program.md']) {
+      assert.throws(() => sbA.applyPatch(f, '// hacked'), /SANDBOX_VIOLATION/, `${f} must be immutable`);
+    }
+    fs.rmSync(path.join(PROJECT_ROOT, 'runs', '_test_sandbox_guard_a'), { recursive: true, force: true });
+
+    console.log('8. Submission compliance: deadlines, bib verifier (mocked network), disclosure generator...');
+    assert.equal(new Date(aoeDeadlineMs('2027-01-06')).toISOString(), '2027-01-07T11:59:59.000Z', 'AoE = UTC-12');
+    const cd = countdown(new Date('2027-01-02T00:00:00Z'));
+    const icdcs = cd.venues.find((v) => v.id === 'icdcs2027');
+    assert.equal(icdcs.milestones.find((m) => m.id === 'abstract').days, 5); // ends 2027-01-07T11:59:59Z
+    assert.equal(cd.venues.find((v) => v.id === 'icml2027').milestones.find((m) => m.id === 'openreview').urgency, 'passed');
+    assert.equal(cd.next.venue, 'IEEE ICDCS 2027');
+    const apiCd = await (await fetch(`${baseUrl}/api/submission/deadlines`)).json();
+    assert.equal(apiCd.venues.length, 2);
+
+    const bib = `
+% a comment line
+@misc{real, title = {Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift},
+  author = {Ioffe, Sergey and Szegedy, Christian}, year = {2015}, eprint = {1502.03167}}
+@misc{mislabeled, title = {Deep Residual Learning for Image Recognition}, author = {He, Kaiming}, year = {2015}, eprint = {1502.03167}}
+@misc{ghost, title = {A Great Paper}, author = {Smith, John}, year = {2025}, eprint = {2511.99999}}
+@misc{future, title = {Time Traveller}, author = {Doe, Jane}, year = {2025}, eprint = {2899.01234}}
+@article{nodoi_title_only, title = {An Entirely Invented Title About Streaming Memory}, author = {Roe, Rick}, year = {2025}}
+`;
+    assert.equal(parseBibtex(bib).length, 5);
+    const arxivXml = `<feed><entry><id>http://arxiv.org/abs/1502.03167v3</id><published>2015-02-11T00:00:00Z</published><title>Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift</title><author><name>Sergey Ioffe</name></author><author><name>Christian Szegedy</name></author></entry></feed>`;
+    const mockFetch = async (url) => {
+      const u = String(url);
+      const ok = (text) => ({ ok: true, status: 200, text: async () => text });
+      if (u.includes('arxiv.org') && u.includes('id_list=1502.03167')) return ok(arxivXml);
+      if (u.includes('arxiv.org')) return ok('<feed></feed>'); // unknown id / no title hit
+      if (u.includes('crossref.org')) return ok(JSON.stringify({ message: { items: [] } }));
+      return { ok: false, status: 500, text: async () => '' };
+    };
+    const online = await verifyBibtex(bib, { fetchImpl: mockFetch });
+    const st = Object.fromEntries(online.results.map((r) => [r.key, r.status]));
+    assert.deepEqual(st, { real: 'verified', mislabeled: 'mismatch', ghost: 'not_found', future: 'not_found', nodoi_title_only: 'not_found' });
+    assert.equal(online.ok, false);
+    const offline = await verifyBibtex(bib, { offline: true });
+    const so = Object.fromEntries(offline.results.map((r) => [r.key, r.status]));
+    assert.equal(so.future, 'suspicious', 'impossible arXiv id is flagged even offline');
+    assert.equal(so.real, 'unverified', 'offline mode must NOT claim verification');
+    const down = await verifyBibtex(bib, { fetchImpl: async () => { throw new Error('ENOTFOUND'); } });
+    assert.ok(down.results.every((r) => r.status === 'unverified' || r.status === 'suspicious'), 'network failure degrades honestly, never to verified');
+
+    for (const venue of ['icml', 'icdcs']) {
+      const d = await (await fetch(`${baseUrl}/api/submission/disclosure?runId=${aRunId}&venue=${venue}`)).json();
+      assert.ok(d.latex.includes(aRunId) && d.latex.includes('AUTHORS TO CONFIRM'));
+      assert.ok(d.latex.includes(venue === 'icml' ? '\\section*{AI Disclosure Statement}' : '\\section*{Acknowledgments}'));
+      assert.ok(/deterministic, scripted built-in engine/.test(d.latex), 'must state truthfully that no external LLM produced the results');
+      assert.equal(d.facts.keep, 5);
+      assert.equal(d.facts.discard, 2);
+    }
+
     console.log('\nALL E2E TESTS PASSED SUCCESSFULLY!');
     console.log(JSON.stringify({
       ml: {
@@ -232,3 +352,5 @@ runTests().catch((err) => {
   console.error('E2E TEST FAILED:', err);
   process.exit(1);
 });
+
+

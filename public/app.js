@@ -1,4 +1,4 @@
-/* AutoResearch Loop Studio — Interactive Real-Time Visualization Frontend */
+﻿/* AutoResearch Loop Studio — Interactive Real-Time Visualization Frontend */
 
 const PHASES = [
   { id: 'RESEARCH', cn: '独立调研', num: '01' },
@@ -1224,4 +1224,93 @@ function bindEvents() {
   });
 }
 
+// ============================================================================
+// 2027 Submission Compliance Center (deadlines / bib verifier / AI disclosure)
+// ============================================================================
+
+async function openSubmission() {
+  $('submissionModal').classList.remove('hidden');
+  $('discRun').innerHTML = appState.runs
+    .map((r) => `<option value="${escapeHtml(r.runId)}">${escapeHtml(r.runId)} · ${escapeHtml(r.title.slice(0, 40))} (${escapeHtml(r.status)})</option>`)
+    .join('') || '<option value="">暂无 run</option>';
+  const active = appState.activeRunId;
+  if (active) $('discRun').value = active;
+  try {
+    const cd = await api('/api/submission/deadlines');
+    $('deadlineBoard').innerHTML = cd.venues
+      .map(
+        (v) => `
+      <div class="deadline-venue">
+        <h4>${escapeHtml(v.name)} <span class="mono-tag">${escapeHtml(v.track)}</span></h4>
+        ${v.milestones
+          .map((m) => {
+            const left = m.remainingMs < 0 ? `已过 ${-m.days} 天` : `${m.days} 天 ${m.hours} 小时`;
+            return `<div class="dl-row"><span>${escapeHtml(m.label)}<br /><span class="muted" style="font-size:11px;">${escapeHtml(m.date)} AoE · ${escapeHtml(m.verified)}</span></span><span class="dl-count dl-${m.urgency}">${left}</span></div>`;
+          })
+          .join('')}
+        <div class="muted" style="font-size:11px;margin-top:4px;">${escapeHtml(v.aiPolicy)}</div>
+      </div>`,
+      )
+      .join('');
+  } catch (err) {
+    $('deadlineBoard').textContent = `读取失败: ${err.message}`;
+  }
+}
+
+function renderBibReport(report) {
+  const c = report.counts;
+  $('bibReport').innerHTML =
+    `<div class="muted">${report.offline ? '离线检查' : '联网核验 (arXiv / Crossref)'} · 共 ${c.total} 条：✔ ${c.verified} 通过 · ✗ ${c.mismatch + c.not_found + c.suspicious} 可疑/不存在 · ? ${c.unverified} 未能核验</div>` +
+    report.results
+      .map(
+        (r) => `
+      <div class="bib-item ${escapeHtml(r.status)}">
+        <b>${escapeHtml(r.status.toUpperCase())}</b> <span class="mono-tag">${escapeHtml(r.key)}</span> ${escapeHtml(r.title.slice(0, 90))}
+        ${r.issues.map((i) => `<div class="bib-issue">${escapeHtml(i)}</div>`).join('')}
+      </div>`,
+      )
+      .join('');
+}
+
+async function runBibVerify(text) {
+  if (!text.trim()) return alert('BibTeX 为空');
+  $('bibReport').textContent = '核验中…（逐条请求 arXiv / Crossref，可能需要数十秒）';
+  try {
+    const report = await api('/api/submission/bib/verify', {
+      method: 'POST',
+      body: JSON.stringify({ bibtex: text, offline: $('bibOffline').checked }),
+    });
+    renderBibReport(report);
+  } catch (err) {
+    $('bibReport').textContent = `核验失败: ${err.message}`;
+  }
+}
+
+function bindSubmissionEvents() {
+  $('btnSubmission').addEventListener('click', openSubmission);
+  const close = () => $('submissionModal').classList.add('hidden');
+  $('btnCloseSub').addEventListener('click', close);
+  $('subBackdrop').addEventListener('click', close);
+  $('btnBibVerify').addEventListener('click', () => runBibVerify($('bibInput').value));
+  $('btnBibCurated').addEventListener('click', async () => {
+    const { bibtex } = await api('/api/submission/curated-bib');
+    $('bibInput').value = bibtex;
+    runBibVerify(bibtex);
+  });
+  $('btnDisclosure').addEventListener('click', async () => {
+    const runId = $('discRun').value;
+    if (!runId) return alert('请先选择一个 run');
+    try {
+      const out = await api(`/api/submission/disclosure?runId=${encodeURIComponent(runId)}&venue=${$('discVenue').value}`);
+      $('discWhere').textContent = out.where;
+      $('discOut').textContent = out.latex;
+    } catch (err) {
+      $('discOut').textContent = `生成失败: ${err.message}`;
+    }
+  });
+  $('btnDiscCopy').addEventListener('click', () => navigator.clipboard?.writeText($('discOut').textContent));
+}
+bindSubmissionEvents();
+
 init().catch((err) => console.error('Dashboard init failed:', err));
+

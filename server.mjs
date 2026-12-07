@@ -1,4 +1,4 @@
-import http from 'node:http';
+﻿import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,6 +9,10 @@ import { StructuredLogger } from './src/logger/structuredLogger.mjs';
 import { GitRepoManager } from './src/engine/gitManager.mjs';
 import { AGENT_ROSTER, MultiAgentCoordinator } from './src/engine/multiAgent.mjs';
 import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/templates.mjs';
+import { countdown } from './src/submission/deadlines.mjs';
+import { verifyBibtex } from './src/submission/bibVerifier.mjs';
+import { buildDisclosure } from './src/submission/disclosure.mjs';
+import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -234,6 +238,27 @@ export function createServer() {
         return sendJson(res, 200, { templates: BUILTIN_TEMPLATES });
       }
 
+      // ---------------- 2027 venue submission compliance ----------------
+      if (pathname === '/api/submission/deadlines' && method === 'GET') {
+        return sendJson(res, 200, countdown(new Date()));
+      }
+      if (pathname === '/api/submission/curated-bib' && method === 'GET') {
+        return sendJson(res, 200, { bibtex: curatedToBibtex() });
+      }
+      if (pathname === '/api/submission/bib/verify' && method === 'POST') {
+        const body = await readBodyJson(req);
+        if (!String(body.bibtex || '').trim()) return sendJson(res, 400, { error: 'bibtex is empty' });
+        const report = await verifyBibtex(String(body.bibtex), { offline: Boolean(body.offline) });
+        return sendJson(res, 200, report);
+      }
+      if (pathname === '/api/submission/disclosure' && method === 'GET') {
+        const runId = path.basename(parsedUrl.searchParams.get('runId') || '');
+        const venue = parsedUrl.searchParams.get('venue') === 'icdcs' ? 'icdcs' : 'icml';
+        const runDir = path.join(RUNS_DIR, runId);
+        if (!runId || !fs.existsSync(runDir)) return sendJson(res, 404, { error: `Run not found: ${runId}` });
+        return sendJson(res, 200, buildDisclosure(runDir, venue));
+      }
+
       if (pathname === '/api/agents/roster' && method === 'GET') {
         return sendJson(res, 200, { roster: AGENT_ROSTER });
       }
@@ -423,3 +448,4 @@ if (isDirect) {
     console.log(`=============================================================\n`);
   });
 }
+

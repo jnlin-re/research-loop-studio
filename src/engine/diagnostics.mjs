@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Automated Root-Cause & Fault Diagnostics Engine.
  * Classifies failures across all 7 closed-loop phases, extracts exact file/line stack frames,
  * correlates with code diff hunks, and produces actionable remediation hints.
@@ -196,6 +196,10 @@ export function diagnoseMetricRegression({
   const pct = bestValue !== 0 ? ((delta / Math.abs(bestValue)) * 100).toFixed(2) : '0.00';
   const expectedDir = direction === 'minimize' ? '降低' : '提升';
 
+  const gateReasons = evalDetails.secondary?.gateReasons;
+  const gateHint = evalDetails.secondary?.gateFailed && Array.isArray(gateReasons) && gateReasons.length
+    ? ` 评测硬门控熔断: ${gateReasons.join('；')}（未门控分数=${evalDetails.secondary.compositeIfUngated ?? evalDetails.secondary.scoreIfUngated ?? 'n/a'}）。`
+    : '';
   const failureCasesHint = Array.isArray(evalDetails.worstCases) && evalDetails.worstCases.length
     ? `最差样本示例: ${JSON.stringify(evalDetails.worstCases.slice(0, 2))}`
     : '';
@@ -206,7 +210,7 @@ export function diagnoseMetricRegression({
     phase: 'EVALUATE',
     severity: 'WARN',
     summary: `指标退化 (${metricName}: ${currentValue} vs 最优 ${bestValue}, Δ=${delta >= 0 ? '+' : ''}${delta.toFixed(5)} / ${pct}%)`,
-    rootCause: `假设 "${hypothesisTitle}" 未能使 ${metricName} ${expectedDir}，反而导致性能回退或过拟合，系统已触发 Ratchet 自动回滚。${failureCasesHint}`,
+    rootCause: `假设 "${hypothesisTitle}" 未能使 ${metricName} ${expectedDir}，反而导致性能回退或过拟合，系统已触发 Ratchet 自动回滚。${gateHint}${failureCasesHint}`,
     evidence: JSON.stringify({ metricName, currentValue, bestValue, delta, secondaryMetrics: evalDetails.secondary || {} }),
     suggestedFix: '将此方向记录至 MEMORY.md 的失败教训区避免重复尝试，下一轮转向诊断报告中的其他核心瓶颈。',
     location: { file: targetFile, line: null, column: null },
@@ -242,3 +246,4 @@ export function createGenericFault({
     diffHunk: null,
   };
 }
+

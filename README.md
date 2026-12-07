@@ -1,4 +1,4 @@
-# AutoResearch Loop Studio — 闭环自主研究与故障定位系统
+﻿# AutoResearch Loop Studio — 闭环自主研究与故障定位系统
 
 一个零外部依赖、开箱即用的**闭环自主研究系统 (Closed-Loop Autonomous Research System)**，融合了 GitHub 上最受认可的开源 Auto-Research 架构思想：
 
@@ -112,3 +112,38 @@ node cli.mjs git show <runId|project> <commitShaOrRef>
 - `LLM_API_ERROR`（大模型接口异常）
 - `NETWORK_ERROR`（arXiv/GitHub 检索失败并自动降级）
 - `PATCH_APPLY_ERROR`（补丁写入异常）
+
+
+---
+
+## 2027 顶会双赛道：ICML 2027 × ICDCS 2027（正交 Auto-Research）
+
+同一条主线「流式视频世界模型推理优化 → 解耦接入具身 WAM」切成两个互不重叠的赛道，共用同一套闭环基建（多智能体 + Git Ratchet + 结构化日志）：
+
+| 赛道 | 工作区 | 唯一可编辑文件 | 不可变评测 | 主指标 (maximize) | 基线 → 最优（内置引擎实测） |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| **A · ICML 2027（算法层）** | `workspaces/icml2027-streaming-wam-inference` | `streaming_wam_engine.mjs` | `world.mjs` + `eval.mjs` | `composite_score` | 0.129 → 0.787 |
+| **B · ICDCS 2027（系统层）** | `workspaces/icdcs2027-edge-cloud-wam` | `edge_cloud_scheduler.mjs` | `traces.mjs` + `eval.mjs` | `system_slo_score` | 0.177 → 0.724 |
+
+```powershell
+node cli.mjs run --template icml2027-streaming-wam-inference --offline
+node cli.mjs run --template icdcs2027-edge-cloud-wam --offline
+```
+
+**范围与诚实声明**
+- 两条赛道的评测都是**可复现的数学/Trace 仿真**，不是真实 GPU 或真机测量。赛道 A 预留了 `WAM_TRACE_JSON` 桥接（schema 见其 `program.md`）来接入真实 `Wan2.1 + VPP2/Long-WAM` 离线轨迹；真实导出脚本需要 CUDA GPU，本机（Intel UHD 770，无 NVIDIA GPU）无法验证。
+- 内置 `builtin-local` 引擎的“提案”来自**脚本化阶梯** `src/engine/ladders/*`：每个阶段都是真实可运行的完整文件，其中夹杂故意的失败探索（门控熔断 / 运行时异常）以演练 Ratchet、回滚、故障定位与风控预审。它不是在自由搜索；接入 `openai-compatible` / `anthropic` 才会自由探索。
+- `sub-critic` 的静态规则（`src/engine/criticRules.mjs`）是对去注释源码的启发式检查（RLS 缺正则、无界缓存、读取评测文件、随机种子/阈值篡改、实时维度/步数、过度压缩、负下标取模等），属于**预警而非证明**；这些规则与阶梯由同一方撰写，命中情况不构成独立验证。
+
+## 投稿合规中心（Web: 📅 投稿合规 / CLI）
+
+```powershell
+node cli.mjs deadlines                         # AoE 倒计时（逐条标注日期来源）
+node cli.mjs bib verify refs.bib               # 联网：arXiv / Crossref 验真；--offline 仅做格式/幻觉特征检查
+node cli.mjs bib verify --curated              # 验证系统内置文献库本身
+node cli.mjs disclosure <runId> --venue icml   # ICML「AI Disclosure Statement」LaTeX
+node cli.mjs disclosure <runId> --venue icdcs  # IEEE ICDCS「Acknowledgments」AI 披露段落
+```
+
+- 验真状态：`verified`（记录存在且标题/第一作者一致）、`mismatch`（标识符能解析但标题/作者对不上）、`not_found`、`suspicious`（离线时已发现硬伤）、`unverified`（离线/网络失败，**不会**被当作通过）。`verified` 只证明“这篇论文存在且与条目一致”，不证明它支持你的论点。
+- 披露声明只陈述台账能证明的事实（引擎/模型、迭代数、KEEP/回滚计数、指标变化）；“作者已人工核验”等表述被刻意留为 `[AUTHORS TO CONFIRM]` 占位符，措辞与位置请对照官方 2027 作者须知。

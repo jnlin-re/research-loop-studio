@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
@@ -21,6 +21,7 @@
       <div class="topbar-actions">
         <span id="projectGitBadge" class="pill pill-muted" style="cursor:pointer" title="点击查看项目与实验 Git 仓库管理">🔀 Git: 检测中...</span>
         <span id="sseStatus" class="pill pill-muted">● 未连接</span>
+        <button id="btnSubmission" class="btn btn-secondary" title="顶会倒计时 / 参考文献验真 / AI 披露声明">📅 投稿合规</button>
         <button id="btnNewRun" class="btn btn-primary">+ 新建闭环研究</button>
         <button id="btnResume" class="btn btn-secondary" disabled>▶ 运行</button>
         <button id="btnStep" class="btn btn-secondary" disabled>⏭ 单步</button>
@@ -327,6 +328,8 @@
           <select id="formTemplate">
             <option value="ml-nano-regression">ML 非线性回归与优化器自动研究 (ml-nano-regression)</option>
             <option value="hybrid-search-ranker">混合检索引擎排序算法自动研究 (hybrid-search-ranker)</option>
+            <option value="icml2027-streaming-wam-inference">ICML 2027 · 流式世界模型推理优化 → 解耦 WAM (算法层)</option>
+            <option value="icdcs2027-edge-cloud-wam">ICDCS 2027 · 边-云协同流式 WAM 实时调度 (系统层)</option>
             <option value="custom">自定义本地代码库项目 (Custom Workspace)</option>
           </select>
         </div>
@@ -426,6 +429,46 @@
     </div>
   </div>
 
+  <!-- 2027 Submission Compliance Center -->
+  <div id="submissionModal" class="modal hidden">
+    <div class="modal-backdrop" id="subBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>📅 2027 顶会投稿合规中心</h3>
+        <button id="btnCloseSub" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-divider">① 投稿倒计时（AoE = UTC-12）</div>
+        <div id="deadlineBoard" class="deadline-board"></div>
+        <div class="muted" style="font-size:11.5px;">日期来源会逐条标注；标注 unverified 的条目仅来自上游线程，请在官网核对。</div>
+
+        <div class="form-divider">② 参考文献验真（防止 AI 编造“幽灵文献”）</div>
+        <textarea id="bibInput" class="bib-input" placeholder="粘贴 BibTeX 条目…（通过 arXiv / Crossref 核验标题与第一作者）"></textarea>
+        <div class="bib-actions">
+          <label class="checkbox-inline"><input id="bibOffline" type="checkbox" /> 离线模式（仅格式/幻觉特征检查）</label>
+          <button type="button" id="btnBibVerify" class="btn btn-primary btn-sm">验证粘贴的 BibTeX</button>
+          <button type="button" id="btnBibCurated" class="btn btn-secondary btn-sm">验证系统内置文献库</button>
+        </div>
+        <div id="bibReport" class="bib-report"></div>
+
+        <div class="form-divider">③ AI 使用披露声明生成器（基于真实 runId 实验台账）</div>
+        <div class="bib-actions">
+          <select id="discRun" class="mini-select" style="min-width:260px;"></select>
+          <select id="discVenue" class="mini-select">
+            <option value="icml">ICML 2027 · AI Disclosure Statement</option>
+            <option value="icdcs">IEEE ICDCS 2027 · Acknowledgments</option>
+          </select>
+          <button type="button" id="btnDisclosure" class="btn btn-primary btn-sm">生成 LaTeX</button>
+          <button type="button" id="btnDiscCopy" class="btn btn-ghost btn-sm">复制</button>
+        </div>
+        <div id="discWhere" class="muted" style="font-size:11.5px;"></div>
+        <pre id="discOut" class="code-box" style="max-height:260px;">选择一个 run 并点击“生成 LaTeX”。</pre>
+        <div class="muted" style="font-size:11.5px;">人工核验相关表述被刻意留成 [AUTHORS TO CONFIRM] 占位符：披露内容只应陈述真实发生的事实。</div>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>
+

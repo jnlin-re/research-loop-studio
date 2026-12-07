@@ -1,8 +1,9 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { ResearchAgentClient } from './llmClient.mjs';
 import { conductResearch } from './researchTools.mjs';
+import { reviewCodeRisks } from './criticRules.mjs';
 
 /**
  * Built-in Multi-Agent Roster: 1 Lead Coordinator + 5 Specialized Sub-Agents.
@@ -493,7 +494,7 @@ export class MultiAgentCoordinator extends EventEmitter {
   async _runCriticReview({ proposal, editableFiles, memoryMd, history, iteration }) {
     if (this.subClient.isRealLlm()) {
       try {
-        return await this.subClient.callLlmJson({
+        const llmReview = await this.subClient.callLlmJson({
           systemPrompt:
             'You are a strict Scientific & Safety Critic agent reviewing a code patch before sandbox execution. Return strict JSON: {"verdict":"APPROVE|CAUTION","riskScore":1-10,"summary":"Chinese summary","warnings":["..."],"checks":{"boundaryOk":true,"syntaxBalanced":true,"duplicateCheckOk":true}}.',
           userPrompt: `Editable whitelist: ${editableFiles.join(', ')}\nProposal: ${proposal.title} (risk=${proposal.riskLevel})\nTarget: ${proposal.targetFile}\nMemory:\n${memoryMd}\nCode:\n${(proposal.newCode || '').slice(0, 6000)}`,
@@ -501,6 +502,17 @@ export class MultiAgentCoordinator extends EventEmitter {
           iteration,
           logger: this.logger,
         });
+        // Static rules always overlay the LLM verdict: they cannot be talked out of a finding.
+        const overlay = reviewCodeRisks(proposal.newCode || '');
+        const warnings = [...(llmReview.warnings || []), ...overlay.warnings];
+        const riskScore = Math.min(10, Math.max(Number(llmReview.riskScore) || 0, overlay.riskBonus ? 6 : 0));
+        return {
+          ...llmReview,
+          warnings,
+          riskScore,
+          ruleIds: overlay.ruleIds,
+          verdict: overlay.warnings.length ? 'CAUTION' : llmReview.verdict,
+        };
       } catch {
         // fallback to deterministic static review if critic LLM fails
       }
@@ -540,6 +552,11 @@ export class MultiAgentCoordinator extends EventEmitter {
       riskScore += 4;
     }
 
+    // 2027 venue-track + generic static rules (RLS regularisation, unbounded caches, threshold/seed tampering, ...)
+    const extra = reviewCodeRisks(code);
+    warnings.push(...extra.warnings);
+    riskScore += Math.min(6, extra.riskBonus);
+
     // Check duplicate against past failed proposals
     const prevFailed = history.some(
       (h) => (h.status === 'CRASH' || h.status === 'DISCARD') && h.proposalKey === proposal.proposalKey,
@@ -563,6 +580,7 @@ export class MultiAgentCoordinator extends EventEmitter {
       riskScore,
       summary,
       warnings,
+      ruleIds: extra.ruleIds,
       checks: {
         boundaryOk,
         syntaxBalanced,
@@ -655,3 +673,4 @@ export class MultiAgentCoordinator extends EventEmitter {
     return out;
   }
 }
+
