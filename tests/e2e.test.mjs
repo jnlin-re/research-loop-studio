@@ -69,6 +69,10 @@ async function runTests() {
     const { templates } = await tplRes.json();
     assert.equal(templates.length, 2, 'Should expose 2 built-in templates');
 
+    const rosterRes = await fetch(`${baseUrl}/api/agents/roster`);
+    const { roster } = await rosterRes.json();
+    assert.equal(roster.length, 6, 'Should expose 1 lead + 5 sub-agents roster');
+
     // 3. Run full 6-iteration ML closed loop
     console.log('3. Executing full 6-iteration ML closed-loop AutoResearch...');
     const mlCreate = await fetch(`${baseUrl}/api/runs`, {
@@ -130,6 +134,27 @@ async function runTests() {
     const gitShow = await gitShowRes.json();
     assert.ok(gitShow.patch.includes('high-order-poly-sgd') || gitShow.patch.includes('z[i] ** 5'), 'git show on archived CRASH ref should show failed patch');
     console.log(`   ML Git Ratchet verified: ${mlGit.commits.length} champion commits + ${mlGit.failedRefs.length} archived failed refs (clean working tree)`);
+
+    // Verify Multi-Agent coordination, parallel dispatch, Critic pre-flight warnings & Message Bus
+    const mlAgentsRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/agents`);
+    const mlAgents = await mlAgentsRes.json();
+    assert.equal(mlAgents.multiAgent.agents.length, 6, 'Run should track all 6 coordinated agents');
+    const critic = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-critic');
+    const researcher = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-researcher');
+    const diagnostician = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-diagnostician');
+    assert.equal(researcher.calls, 6, 'Sub-researcher must be dispatched 6 times');
+    assert.equal(diagnostician.calls, 6, 'Sub-diagnostician must be dispatched 6 times in parallel');
+    assert.ok(critic.warnings >= 2, `Sub-critic should flag >=2 pre-flight risks (Iter 3 & 5), got ${critic.warnings}`);
+    assert.ok(mlAgents.messages.length >= 60, `Agent Message Bus should record full lead<->subagent traffic, got ${mlAgents.messages.length}`);
+
+    // Verify per-agent log filter
+    const criticLogsRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/logs?agentId=sub-critic`);
+    const criticLogs = await criticLogsRes.json();
+    assert.ok(criticLogs.entries.length >= 6, 'Per-agent log query should return sub-critic entries');
+    assert.ok(mlResult.faults.every((f) => f.responsibleAgent === 'sub-engineer'), 'Faults should attribute responsibleAgent');
+    console.log(
+      `   ML Multi-Agent verified: 1 Lead + 5 Sub-Agents, ${mlAgents.messages.length} bus messages, Critic flagged ${critic.warnings} pre-flight warnings`,
+    );
 
     // Verify logs query API
     const logsRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/logs?onlyFaults=true`);

@@ -45,6 +45,7 @@ export class StructuredLogger extends EventEmitter {
     level = 'INFO',
     phase = 'SYSTEM',
     iteration = 0,
+    agentId = 'lead-coordinator',
     event = 'log.message',
     message = '',
     durationMs = null,
@@ -62,6 +63,7 @@ export class StructuredLogger extends EventEmitter {
       runId: this.runId,
       iteration,
       phase,
+      agentId,
       level: level.toUpperCase(),
       event,
       message,
@@ -79,9 +81,10 @@ export class StructuredLogger extends EventEmitter {
     // 2. Append human-readable trace.log
     const iterTag = `iter=${String(iteration).padStart(2, '0')}`;
     const phaseTag = phase.padEnd(11, ' ');
+    const agentTag = String(agentId || 'system').padEnd(17, ' ');
     const lvlTag = entry.level.padEnd(5, ' ');
     const durTag = durationMs !== null ? ` (${durationMs}ms)` : '';
-    let traceLine = `[${entry.ts}] [${entry.id}] [${lvlTag}] [${iterTag}] [${phaseTag}] (${event}) ${message}${durTag}`;
+    let traceLine = `[${entry.ts}] [${entry.id}] [${lvlTag}] [${iterTag}] [${phaseTag}] [${agentTag}] (${event}) ${message}${durTag}`;
     if (location) {
       const locParts = [];
       if (location.file) locParts.push(`${location.file}${location.line ? `:${location.line}` : ''}`);
@@ -121,12 +124,13 @@ export class StructuredLogger extends EventEmitter {
     return this.log({ level: 'CRITICAL', phase, iteration, event, message, ...extra });
   }
 
-  query({ level = null, phase = null, iteration = null, search = null, onlyFaults = false, limit = 500 } = {}) {
+  query({ level = null, phase = null, agentId = null, iteration = null, search = null, onlyFaults = false, limit = 500 } = {}) {
     const minPriority = level && LEVEL_PRIORITY[level.toUpperCase()] ? LEVEL_PRIORITY[level.toUpperCase()] : 0;
     const q = search ? search.toLowerCase() : null;
     const filtered = this.entries.filter((e) => {
       if (minPriority && (LEVEL_PRIORITY[e.level] || 0) < minPriority) return false;
       if (phase && phase !== 'ALL' && e.phase !== phase) return false;
+      if (agentId && agentId !== 'ALL' && e.agentId !== agentId) return false;
       if (iteration !== null && iteration !== '' && iteration !== 'ALL' && Number(e.iteration) !== Number(iteration)) {
         return false;
       }
@@ -134,7 +138,7 @@ export class StructuredLogger extends EventEmitter {
         return false;
       }
       if (q) {
-        const hay = `${e.id} ${e.event} ${e.message} ${e.phase} ${JSON.stringify(e.fault || '')} ${JSON.stringify(e.location || '')} ${JSON.stringify(e.data || '')}`.toLowerCase();
+        const hay = `${e.id} ${e.agentId || ''} ${e.event} ${e.message} ${e.phase} ${JSON.stringify(e.fault || '')} ${JSON.stringify(e.location || '')} ${JSON.stringify(e.data || '')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -153,6 +157,7 @@ export class StructuredLogger extends EventEmitter {
       ts: e.ts,
       iteration: e.iteration,
       phase: e.phase,
+      agentId: e.agentId || 'lead-coordinator',
       level: e.level,
       location: e.location,
       ...e.fault,

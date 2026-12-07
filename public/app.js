@@ -16,12 +16,13 @@ const appState = {
   activeRunId: null,
   runData: null, // { state, faults, memoryMd, resultsTsv, paths }
   runGit: null,
+  runAgents: null, // { multiAgent, messages }
   projectGit: null,
   logs: [],
   selectedIter: null,
   iterCache: new Map(),
   sse: null,
-  activeTab: 'faults',
+  activeTab: 'agents',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -161,6 +162,7 @@ async function selectRun(runId) {
   }
 
   await refreshActiveRunData();
+  await refreshRunAgents();
   await refreshRunGit();
   await refreshLogs();
   connectSse(runId);
@@ -179,6 +181,7 @@ async function refreshLogs() {
   const params = new URLSearchParams();
   if ($('logLevelFilter').value) params.set('level', $('logLevelFilter').value);
   if ($('logPhaseFilter').value !== 'ALL') params.set('phase', $('logPhaseFilter').value);
+  if ($('logAgentFilter').value !== 'ALL') params.set('agentId', $('logAgentFilter').value);
   if ($('logIterFilter').value !== 'ALL') params.set('iteration', $('logIterFilter').value);
   if ($('logSearchInput').value.trim()) params.set('search', $('logSearchInput').value.trim());
   if ($('logOnlyFaults').checked) params.set('onlyFaults', 'true');
@@ -210,8 +213,26 @@ function connectSse(runId) {
     }
     // Refresh full artifacts/faults/memory when an iteration completes or status changes
     await refreshActiveRunData();
+    await refreshRunAgents();
     await refreshRunGit();
     await loadRuns();
+  });
+
+  es.addEventListener('agents', (ev) => {
+    const snap = JSON.parse(ev.data);
+    if (!appState.runAgents) appState.runAgents = { multiAgent: snap, messages: [] };
+    else appState.runAgents.multiAgent = snap;
+    renderMultiAgent();
+  });
+
+  es.addEventListener('agent_message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (!appState.runAgents) appState.runAgents = { multiAgent: null, messages: [] };
+    if (!appState.runAgents.messages.some((m) => m.id === msg.id)) {
+      appState.runAgents.messages.push(msg);
+      if (appState.runAgents.messages.length > 400) appState.runAgents.messages.shift();
+    }
+    renderAgentBus();
   });
 
   es.addEventListener('log', (ev) => {
@@ -238,6 +259,8 @@ function connectSse(runId) {
 function matchesCurrentLogFilter(e) {
   const phase = $('logPhaseFilter').value;
   if (phase !== 'ALL' && e.phase !== phase) return false;
+  const agentId = $('logAgentFilter').value;
+  if (agentId !== 'ALL' && e.agentId !== agentId) return false;
   const iter = $('logIterFilter').value;
   if (iter !== 'ALL' && String(e.iteration) !== iter) return false;
   if ($('logOnlyFaults').checked && !e.fault && !['WARN', 'ERROR', 'CRITICAL'].includes(e.level)) return false;
@@ -479,6 +502,8 @@ function renderFaults(faults) {
             <span class="pill ${isWarn ? 'pill-discard' : 'pill-crash'}">${escapeHtml(f.category)}</span>
             <span class="mono-tag">${escapeHtml(f.faultCode)}</span>
             <span>Iter #${f.iteration} · ${escapeHtml(f.phase)}</span>
+            ${f.responsibleAgent ? `<span class="mono-tag">归因智能体: ${escapeHtml(f.responsibleAgent)}</span>` : ''}
+            ${f.criticVerdict ? `<span class="pill ${f.criticVerdict === 'CAUTION' ? 'pill-discard' : 'pill-info'}">风控官预审: ${escapeHtml(f.criticVerdict)}</span>` : ''}
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-sm" onclick="window.__jumpToLog('${escapeHtml(f.eventId)}')">📜 定位日志 (${escapeHtml(f.eventId)})</button>
@@ -642,10 +667,19 @@ function renderInspectorArtifacts(iterNum, a) {
       </div>
 
       <div class="insp-box">
-        <h4>3. 改进假设方案 (HYPOTHESIZE)</h4>
+        <h4>3. 改进假设方案 & 🛡️ 风控审查 (HYPOTHESIZE)</h4>
         <div><strong>${escapeHtml(a.proposal?.title || '—')}</strong> <span class="mono-tag">risk: ${escapeHtml(a.proposal?.riskLevel || '—')}</span></div>
         <p style="margin:6px 0;">${escapeHtml(a.proposal?.rationale || '')}</p>
         <div class="muted">预期收益：${escapeHtml(a.proposal?.expectedImpact || '—')}</div>
+        ${
+          a.critique
+            ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;">
+                 <span class="pill ${a.critique.verdict === 'APPROVE' ? 'pill-keep' : 'pill-discard'}">风控官: ${escapeHtml(a.critique.verdict)} (${a.critique.riskScore}/10)</span>
+                 <div style="margin-top:4px;">${escapeHtml(a.critique.summary || '')}</div>
+                 <div class="muted" style="margin-top:3px;">主协调官仲裁：${escapeHtml(a.critique.leadDecision || '')}</div>
+               </div>`
+            : ''
+        }
       </div>
 
       <div class="insp-box">
@@ -709,7 +743,7 @@ function renderLogs(scrollBottom = false) {
         <span class="muted">iter=${e.iteration}</span>
         <span class="muted">${e.phase}</span>
         <div>
-          <div class="log-msg-main">[${escapeHtml(e.event)}] ${escapeHtml(e.message)}${e.durationMs !== null ? ` <span class="muted">(${e.durationMs}ms)</span>` : ''}</div>
+          <div class="log-msg-main">${e.agentId ? `<span class="mono-tag" style="margin-right:4px;">${escapeHtml(e.agentId)}</span>` : ''}[${escapeHtml(e.event)}] ${escapeHtml(e.message)}${e.durationMs !== null ? ` <span class="muted">(${e.durationMs}ms)</span>` : ''}</div>
           ${e.fault ? `<div class="log-meta-sub" style="color:var(--crash);">! FAULT ${escapeHtml(e.fault.faultCode)} (${escapeHtml(e.fault.category)}): ${escapeHtml(e.fault.rootCause)}</div>` : ''}
           ${e.location?.file ? `<div class="log-meta-sub">@ ${escapeHtml(e.location.file)}${e.location.line ? `:${e.location.line}` : ''}</div>` : ''}
           ${
@@ -726,6 +760,120 @@ function renderLogs(scrollBottom = false) {
   if (scrollBottom) {
     wrap.scrollTop = wrap.scrollHeight;
   }
+}
+
+// ============================================================================
+// Tab 0: Multi-Agent Topology & Message Bus
+// ============================================================================
+
+async function refreshRunAgents() {
+  if (!appState.activeRunId) return;
+  try {
+    const data = await api(`/api/runs/${encodeURIComponent(appState.activeRunId)}/agents`);
+    appState.runAgents = data;
+    renderMultiAgent();
+    renderAgentBus();
+  } catch (err) {
+    console.warn('refreshRunAgents failed:', err);
+  }
+}
+
+function renderMultiAgent() {
+  const ma = appState.runAgents?.multiAgent || appState.runData?.state?.multiAgent;
+  if (!ma || !Array.isArray(ma.agents)) return;
+
+  const agents = ma.agents;
+  $('tabAgentBadge').textContent = agents.length;
+  const lead = agents.find((a) => a.tier === 'master') || agents[0];
+  const subs = agents.filter((a) => a.tier !== 'master');
+
+  const cardHtml = (a, isMaster = false) => {
+    const stCls =
+      a.status === 'WORKING'
+        ? 'pill-info'
+        : a.status === 'WAITING'
+          ? 'pill-discard'
+          : a.status === 'ERROR'
+            ? 'pill-crash'
+            : 'pill-keep';
+    const cardExtra = [
+      isMaster ? 'master' : '',
+      a.status === 'WORKING' ? 'working' : '',
+      a.errors > 0 ? 'has-err' : a.warnings > 0 ? 'has-warn' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return `
+      <div class="agent-card ${cardExtra}" data-agent-id="${escapeHtml(a.id)}" title="点击过滤该智能体的通信消息">
+        <div class="agent-card-head">
+          <div class="agent-title"><span>${a.icon || '🤖'}</span><span>${escapeHtml(a.name)}</span></div>
+          <span class="pill ${stCls}">${escapeHtml(a.status || 'IDLE')}</span>
+        </div>
+        <div class="agent-desc">${escapeHtml(a.responsibility || '')}</div>
+        <div class="agent-stats">
+          <span>调用: ${a.calls || 0}</span>
+          <span>耗时: ${a.totalDurationMs || 0}ms</span>
+          ${a.warnings ? `<span style="color:var(--discard);">预警: ${a.warnings}</span>` : ''}
+          ${a.errors ? `<span style="color:var(--crash);">异常: ${a.errors}</span>` : ''}
+          <span>模型: ${escapeHtml(a.model || 'local')}</span>
+        </div>
+        ${a.currentTask ? `<div class="agent-task-live">▶ ${escapeHtml(a.currentTask)}</div>` : ''}
+      </div>`;
+  };
+
+  $('leadAgentSlot').innerHTML = lead ? cardHtml(lead, true) : '';
+  $('subAgentsGrid').innerHTML = subs.map((s) => cardHtml(s, false)).join('');
+
+  document.querySelectorAll('.agent-card').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.agentId;
+      $('busAgentFilter').value = $('busAgentFilter').value === id ? 'ALL' : id;
+      renderAgentBus();
+    });
+  });
+}
+
+function renderAgentBus() {
+  const msgs = appState.runAgents?.messages || [];
+  const filter = $('busAgentFilter').value;
+  const filtered = filter === 'ALL' ? msgs : msgs.filter((m) => m.from === filter || m.to === filter);
+  $('busCountLabel').textContent = `${filtered.length} / ${msgs.length}`;
+
+  const box = $('agentBusList');
+  if (!filtered.length) {
+    box.innerHTML = '<div class="empty-hint">暂无智能体协同消息，启动闭环研究后将实时展示主从派发与汇报记录。</div>';
+    return;
+  }
+
+  box.innerHTML = [...filtered]
+    .reverse()
+    .map((m) => {
+      const typeLabel =
+        m.type === 'dispatch'
+          ? '派发任务'
+          : m.type === 'critique'
+            ? '风控评审'
+            : m.type === 'decision'
+              ? '主控决策'
+              : m.type === 'alert'
+                ? '异常告警'
+                : '汇报结果';
+      const timeShort = (m.ts || '').slice(11, 23);
+      return `
+      <div class="bus-row ${escapeHtml(m.status)} ${escapeHtml(m.type)}">
+        <div class="bus-head">
+          <span class="bus-route">${escapeHtml(m.fromName)} ──[${typeLabel}]──▶ ${escapeHtml(m.toName)}</span>
+          <span style="display:flex;gap:5px;align-items:center;">
+            <span class="mono-tag">Iter #${m.iteration} · ${escapeHtml(m.phase)}</span>
+            ${m.durationMs !== null ? `<span class="mono-tag">${m.durationMs}ms</span>` : ''}
+            <span class="muted mono">${timeShort}</span>
+          </span>
+        </div>
+        <div>${escapeHtml(m.summary)}</div>
+      </div>`;
+    })
+    .join('');
 }
 
 // ============================================================================
@@ -985,8 +1133,9 @@ function bindEvents() {
   bindCtrl('btnPause', 'pause');
   bindCtrl('btnStop', 'stop');
 
-  // Log filters
-  ['logLevelFilter', 'logPhaseFilter', 'logIterFilter', 'logOnlyFaults'].forEach((id) => {
+  // Log & Bus filters
+  $('busAgentFilter').addEventListener('change', renderAgentBus);
+  ['logLevelFilter', 'logPhaseFilter', 'logAgentFilter', 'logIterFilter', 'logOnlyFaults'].forEach((id) => {
     $(id).addEventListener('change', refreshLogs);
   });
   let searchTimer = null;
@@ -997,6 +1146,7 @@ function bindEvents() {
   $('btnClearLogFilters').addEventListener('click', () => {
     $('logLevelFilter').value = '';
     $('logPhaseFilter').value = 'ALL';
+    $('logAgentFilter').value = 'ALL';
     $('logIterFilter').value = 'ALL';
     $('logSearchInput').value = '';
     $('logOnlyFaults').checked = false;
@@ -1042,6 +1192,15 @@ function bindEvents() {
         model: $('formModel').value.trim(),
         apiKey: $('formApiKey').value.trim(),
       },
+      subAgentLlm:
+        provider !== 'builtin-local' && $('formSubModel').value.trim()
+          ? {
+              provider,
+              baseUrl: $('formBaseUrl').value.trim(),
+              model: $('formSubModel').value.trim(),
+              apiKey: $('formApiKey').value.trim(),
+            }
+          : null,
     };
     if (tplVal === 'custom') {
       payload.sourceWorkspaceDir = $('formWorkspaceDir').value.trim();

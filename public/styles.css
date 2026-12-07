@@ -519,6 +519,117 @@ code, pre, .mono { font-family: var(--font-mono); }
 .tsv-table th, .tsv-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
 .tsv-table th { background: var(--bg-subtle); color: var(--text-muted); }
 
+/* Multi-Agent Topology & Message Bus */
+.agents-topology-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lead-agent-slot {
+  display: flex;
+  justify-content: center;
+}
+.agent-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 11px 13px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.agent-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.agent-card.master {
+  width: min(640px, 100%);
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+}
+.agent-card.working {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.agent-card.has-warn { border-left: 3px solid var(--discard); }
+.agent-card.has-err { border-left: 3px solid var(--crash); }
+.agent-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.agent-title { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.agent-desc { font-size: 11.5px; color: var(--text-muted); margin-bottom: 6px; }
+.agent-stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.agent-task-live {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--accent);
+}
+.topology-connector {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 5px 10px;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+.sub-agents-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 9px;
+}
+.mini-select {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.agent-bus-list {
+  max-height: 310px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bus-row {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.bus-row.WARN { border-left-color: var(--discard); }
+.bus-row.ERROR { border-left-color: var(--crash); }
+.bus-row.result { border-left-color: var(--keep); }
+.bus-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+  font-size: 11.5px;
+}
+.bus-route { font-weight: 700; color: var(--text); }
+
+@media (max-width: 1180px) {
+  .sub-agents-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Git Management Tab */
 .git-layout {
   display: grid;

@@ -7,6 +7,7 @@ import { AutoResearchOrchestrator } from './src/engine/orchestrator.mjs';
 import { ResearchMemoryStore } from './src/engine/memory.mjs';
 import { StructuredLogger } from './src/logger/structuredLogger.mjs';
 import { GitRepoManager } from './src/engine/gitManager.mjs';
+import { AGENT_ROSTER, MultiAgentCoordinator } from './src/engine/multiAgent.mjs';
 import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/templates.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -151,6 +152,14 @@ function createRun(body) {
       apiKey: body.llm?.apiKey || '',
       model: body.llm?.model || (body.llm?.provider && body.llm.provider !== 'builtin-local' ? 'gpt-4o-mini' : 'local-autonomous-v1'),
     },
+    subAgentLlm: body.subAgentLlm && body.subAgentLlm.provider
+      ? {
+          provider: body.subAgentLlm.provider,
+          baseUrl: body.subAgentLlm.baseUrl || body.llm?.baseUrl || 'https://api.openai.com/v1',
+          apiKey: body.subAgentLlm.apiKey || body.llm?.apiKey || '',
+          model: body.subAgentLlm.model || 'gpt-4o-mini',
+        }
+      : null,
   };
 
   const orch = new AutoResearchOrchestrator({ runId, runDir, config });
@@ -158,6 +167,8 @@ function createRun(body) {
 
   orch.on('state', (state) => broadcastSse(runId, 'state', state));
   orch.on('log', (entry) => broadcastSse(runId, 'log', entry));
+  orch.on('agents', (snap) => broadcastSse(runId, 'agents', snap));
+  orch.on('agent_message', (msg) => broadcastSse(runId, 'agent_message', msg));
 
   if (body.autoStart !== false) {
     orch.start({ stepOnly: Boolean(body.stepOnly) });
@@ -221,6 +232,10 @@ export function createServer() {
 
       if (pathname === '/api/templates' && method === 'GET') {
         return sendJson(res, 200, { templates: BUILTIN_TEMPLATES });
+      }
+
+      if (pathname === '/api/agents/roster' && method === 'GET') {
+        return sendJson(res, 200, { roster: AGENT_ROSTER });
       }
 
       if (pathname === '/api/runs' && method === 'GET') {
@@ -296,6 +311,7 @@ export function createServer() {
           const queryOpts = {
             level: parsedUrl.searchParams.get('level') || null,
             phase: parsedUrl.searchParams.get('phase') || null,
+            agentId: parsedUrl.searchParams.get('agentId') || null,
             iteration: parsedUrl.searchParams.get('iteration'),
             search: parsedUrl.searchParams.get('search') || null,
             onlyFaults: parsedUrl.searchParams.get('onlyFaults') === 'true',
@@ -304,6 +320,18 @@ export function createServer() {
           const logger = ctx.orch ? ctx.orch.logger : new StructuredLogger(ctx.runId, ctx.runDir);
           const entries = logger.query(queryOpts);
           return sendJson(res, 200, { total: logger.entries.length, filtered: entries.length, entries });
+        }
+
+        // GET /api/runs/:runId/agents — Multi-agent topology state & message bus
+        if (sub === 'agents' && method === 'GET') {
+          const state = ctx.orch ? ctx.orch.getPublicState() : ctx.store.readState();
+          const messages = ctx.orch
+            ? ctx.orch.coordinator.messages
+            : MultiAgentCoordinator.readAgentBus(ctx.runDir);
+          return sendJson(res, 200, {
+            multiAgent: state?.multiAgent || { mode: 'multi-agent', leadAgentId: 'lead-coordinator', agents: AGENT_ROSTER, messageCount: messages.length },
+            messages,
+          });
         }
 
         // GET /api/runs/:runId/faults

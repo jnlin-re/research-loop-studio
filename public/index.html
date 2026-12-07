@@ -14,7 +14,7 @@
         <div class="brand-logo">AR</div>
         <div>
           <h1>AutoResearch Loop Studio</h1>
-          <p class="brand-sub">闭环自主调研 · 瓶颈诊断 · 沙箱实验 · Ratchet 测评 · 根因日志追踪</p>
+          <p class="brand-sub">多智能体主从协同（1 主协调官 + 5 次智能体）· Git Ratchet · 故障根因追踪</p>
         </div>
       </div>
 
@@ -155,15 +155,45 @@
           <!-- Lower Workbench Tabs -->
           <section class="card workbench-card">
             <div class="tabs-bar">
-              <button class="tab-btn active" data-tab="faults">🎯 故障根因定位 (<span id="tabFaultBadge">0</span>)</button>
+              <button class="tab-btn active" data-tab="agents">🤖 多智能体协同 (<span id="tabAgentBadge">6</span>)</button>
+              <button class="tab-btn" data-tab="faults">🎯 故障根因定位 (<span id="tabFaultBadge">0</span>)</button>
               <button class="tab-btn" data-tab="inspector">🔬 迭代详情与 Diff 解剖</button>
               <button class="tab-btn" data-tab="git">🔀 Git 版本与提交历史 (<span id="tabGitBadge">0</span>)</button>
               <button class="tab-btn" data-tab="logs">📜 结构化实时日志 (<span id="tabLogBadge">0</span>)</button>
               <button class="tab-btn" data-tab="memory">🧠 MEMORY.md & 实验台账</button>
             </div>
 
+            <!-- Tab 0: Multi-Agent Topology & Message Bus -->
+            <div id="tab-agents" class="tab-panel active">
+              <div class="agents-topology-wrap">
+                <div id="leadAgentSlot" class="lead-agent-slot"></div>
+                <div class="topology-connector">
+                  <span>▼ 主智能体统筹派发任务（调研员 & 诊断专家并行执行 · 风控官前置审查） ▲ 次智能体回报结果与告警</span>
+                </div>
+                <div id="subAgentsGrid" class="sub-agents-grid"></div>
+              </div>
+
+              <div class="insp-box" style="margin-top:12px;">
+                <div class="card-header" style="margin-bottom:8px;">
+                  <h4>实时智能体通信总线 (Agent Message Bus · <span id="busCountLabel">0</span> 条协作消息)</h4>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <select id="busAgentFilter" class="mini-select">
+                      <option value="ALL">全部智能体</option>
+                      <option value="lead-coordinator">🧠 主协调官</option>
+                      <option value="sub-researcher">📚 调研员</option>
+                      <option value="sub-diagnostician">🩺 诊断专家</option>
+                      <option value="sub-engineer">🛠️ 代码工程师</option>
+                      <option value="sub-critic">🛡️ 风控审查官</option>
+                      <option value="sub-experimenter">🧪 实验分析师</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="agentBusList" class="agent-bus-list"></div>
+              </div>
+            </div>
+
             <!-- Tab 1: Fault Root-Cause Locator -->
-            <div id="tab-faults" class="tab-panel active">
+            <div id="tab-faults" class="tab-panel">
               <div id="faultsList" class="faults-list"></div>
             </div>
 
@@ -242,6 +272,15 @@
                   <option value="EVALUATE">EVALUATE</option>
                   <option value="ANALYZE">ANALYZE</option>
                   <option value="NEXT_LOOP">NEXT_LOOP</option>
+                </select>
+                <select id="logAgentFilter">
+                  <option value="ALL">全部智能体</option>
+                  <option value="lead-coordinator">🧠 主协调官</option>
+                  <option value="sub-researcher">📚 调研员</option>
+                  <option value="sub-diagnostician">🩺 诊断专家</option>
+                  <option value="sub-engineer">🛠️ 代码工程师</option>
+                  <option value="sub-critic">🛡️ 风控审查官</option>
+                  <option value="sub-experimenter">🧪 实验分析师</option>
                 </select>
                 <select id="logIterFilter">
                   <option value="ALL">全部轮次</option>
@@ -356,13 +395,17 @@
           </div>
           <div class="form-grid-2">
             <div class="form-row">
-              <label>Model 名称</label>
-              <input id="formModel" type="text" value="gpt-4o-mini" />
+              <label>主智能体 Model (Lead Coordinator)</label>
+              <input id="formModel" type="text" value="gpt-4o" />
             </div>
             <div class="form-row">
-              <label>API Key (仅内存使用，落盘自动脱敏)</label>
-              <input id="formApiKey" type="password" placeholder="sk-..." />
+              <label>次智能体 Model (可选，留空同主模型)</label>
+              <input id="formSubModel" type="text" placeholder="例如: gpt-4o-mini / deepseek-chat" />
             </div>
+          </div>
+          <div class="form-row">
+            <label>API Key (仅内存使用，落盘自动脱敏)</label>
+            <input id="formApiKey" type="password" placeholder="sk-..." />
           </div>
         </div>
 

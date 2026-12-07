@@ -3,8 +3,7 @@ import { EventEmitter } from 'node:events';
 import { StructuredLogger } from '../logger/structuredLogger.mjs';
 import { ExperimentSandbox } from './sandbox.mjs';
 import { ResearchMemoryStore } from './memory.mjs';
-import { conductResearch } from './researchTools.mjs';
-import { ResearchAgentClient } from './llmClient.mjs';
+import { MultiAgentCoordinator } from './multiAgent.mjs';
 import {
   diagnoseExperimentFailure,
   diagnoseMetricRegression,
@@ -89,6 +88,7 @@ export class AutoResearchOrchestrator extends EventEmitter {
       enableOnlineResearch: config.enableOnlineResearch !== false,
       stepDelayMs: Number(config.stepDelayMs ?? 120),
       llm: config.llm || { provider: 'builtin-local' },
+      subAgentLlm: config.subAgentLlm || null,
     };
 
     this.logger = new StructuredLogger(this.runId, this.runDir);
@@ -100,9 +100,17 @@ export class AutoResearchOrchestrator extends EventEmitter {
       runId: this.runId,
       enableGit: config.enableGit !== false,
     });
-    this.agent = new ResearchAgentClient(this.config.llm);
+    this.coordinator = new MultiAgentCoordinator({
+      runId: this.runId,
+      runDir: this.runDir,
+      llmConfig: this.config.llm,
+      subAgentLlmConfig: this.config.subAgentLlm,
+      logger: this.logger,
+    });
 
     this.logger.on('log', (entry) => this.emit('log', entry));
+    this.coordinator.on('agents', (snap) => this.emit('agents', snap));
+    this.coordinator.on('message', (msg) => this.emit('agent_message', msg));
 
     this.state = {
       runId: this.runId,
@@ -118,6 +126,7 @@ export class AutoResearchOrchestrator extends EventEmitter {
       targetMetric: this.config.targetMetric,
       provider: this.config.llm.provider || 'builtin-local',
       model: this.config.llm.model || 'local-autonomous-v1',
+      multiAgent: this.coordinator.getSnapshot(),
       baselineMetric: null,
       bestMetric: null,
       bestIteration: 0,
@@ -145,7 +154,10 @@ export class AutoResearchOrchestrator extends EventEmitter {
   }
 
   _updateState(patch = {}) {
-    Object.assign(this.state, patch, { updatedAt: new Date().toISOString() });
+    Object.assign(this.state, patch, {
+      multiAgent: this.coordinator.getSnapshot(),
+      updatedAt: new Date().toISOString(),
+    });
     this.memory.saveState(this.state);
     this.emit('state', this.getPublicState());
   }
@@ -397,68 +409,50 @@ export class AutoResearchOrchestrator extends EventEmitter {
     const phaseTimings = {};
 
     this._updateState({ currentIteration: iteration, currentPhase: 'RESEARCH', phaseTimings });
-    this.logger.info('RESEARCH', iteration, 'iter.start', `========== 开始第 ${iteration}/${this.config.maxIterations} 轮闭环研究 ==========`);
+    this.logger.info('RESEARCH', iteration, 'iter.start', `========== 开始第 ${iteration}/${this.config.maxIterations} 轮多智能体闭环研究 ==========`, {
+      agentId: 'lead-coordinator',
+    });
 
     // ------------------------------------------------------------------
-    // PHASE 1: RESEARCH (独立调研)
+    // PHASE 1 & 2 (PARALLEL SUB-AGENTS): RESEARCH + DIAGNOSE
+    // Lead Coordinator dispatches Sub-Researcher & Sub-Diagnostician in parallel!
     // ------------------------------------------------------------------
-    const p1Start = Date.now();
+    const p12Start = Date.now();
     const memoryMd = this.memory.readMemoryMarkdown();
-    const queryPlan = await this.agent.planResearchQuery({
-      programMd: this.sandbox.listFiles().includes('program.md') ? this.sandbox.readFile('program.md') : '',
-      memoryMd,
-      lastAnalysis: this._lastAnalysis,
-      domain: this.config.domain,
+    const programMd = this.sandbox.listFiles().includes('program.md') ? this.sandbox.readFile('program.md') : '';
+
+    const { research, diagnosis } = await this.coordinator.coordinateResearchAndDiagnosis({
       iteration,
-      logger: this.logger,
-    });
-
-    this.logger.info('RESEARCH', iteration, 'phase.start', `独立调研方向: ${queryPlan.focus}`, {
-      data: { query: queryPlan.query },
-    });
-
-    const research = await conductResearch({
       sandbox: this.sandbox,
       editableFiles: this.config.editableFiles,
-      query: queryPlan.query,
+      programMd,
+      memoryMd,
+      lastAnalysis: this._lastAnalysis,
+      currentEval: this._latestEval,
       domain: this.config.domain,
       enableOnlineResearch: this.config.enableOnlineResearch,
-      logger: this.logger,
-      iteration,
     });
-    research.focus = queryPlan.focus;
-    phaseTimings.RESEARCH = Date.now() - p1Start;
+
+    const parallelMs = Date.now() - p12Start;
+    phaseTimings.RESEARCH = research.durationMs || parallelMs;
+    phaseTimings.DIAGNOSE = Math.max(1, parallelMs - Math.floor(phaseTimings.RESEARCH * 0.4));
 
     const researchArtifact = this.memory.saveIterationArtifact(iteration, 'research.json', {
       ...research,
-      targetSnapshots: undefined, // keep research.json concise; diffs stored separately
+      targetSnapshots: undefined,
     });
-    this.logger.info('RESEARCH', iteration, 'phase.end', `调研完成：收集 ${research.references.length} 条文献/开源参考 (${research.onlineStatus})`, {
+    const diagArtifact = this.memory.saveIterationArtifact(iteration, 'diagnosis.json', diagnosis);
+
+    this.logger.info('RESEARCH', iteration, 'phase.end', `[调研员] 收集 ${research.references.length} 条文献/开源参考 (${research.onlineStatus})`, {
+      agentId: 'sub-researcher',
       durationMs: phaseTimings.RESEARCH,
       location: { artifactPath: researchArtifact },
       data: { onlineStatus: research.onlineStatus, refCount: research.references.length },
     });
-    await this._delay(this.config.stepDelayMs);
 
-    // ------------------------------------------------------------------
-    // PHASE 2: DIAGNOSE (发现问题)
-    // ------------------------------------------------------------------
-    const p2Start = Date.now();
     this._updateState({ currentPhase: 'DIAGNOSE', phaseTimings });
-    this.logger.info('DIAGNOSE', iteration, 'phase.start', '基于代码结构、历史记忆与评测最差案例诊断核心瓶颈...');
-
-    const diagnosis = await this.agent.diagnose({
-      research,
-      currentEval: this._latestEval,
-      memoryMd,
-      domain: this.config.domain,
-      iteration,
-      logger: this.logger,
-    });
-    phaseTimings.DIAGNOSE = Date.now() - p2Start;
-    const diagArtifact = this.memory.saveIterationArtifact(iteration, 'diagnosis.json', diagnosis);
-
-    this.logger.info('DIAGNOSE', iteration, 'phase.end', diagnosis.summary, {
+    this.logger.info('DIAGNOSE', iteration, 'phase.end', `[诊断专家] ${diagnosis.summary}`, {
+      agentId: 'sub-diagnostician',
       durationMs: phaseTimings.DIAGNOSE,
       location: { artifactPath: diagArtifact },
       data: { primaryBottleneck: diagnosis.primaryBottleneck, bottleneckCount: diagnosis.bottlenecks?.length || 0 },
@@ -466,22 +460,21 @@ export class AutoResearchOrchestrator extends EventEmitter {
     await this._delay(this.config.stepDelayMs);
 
     // ------------------------------------------------------------------
-    // PHASE 3: HYPOTHESIZE (找到改进方案)
+    // PHASE 3: HYPOTHESIZE & PRE-FLIGHT CRITIQUE
+    // Lead dispatches Sub-Engineer -> then Sub-Critic reviews -> Lead arbitrates
     // ------------------------------------------------------------------
     const p3Start = Date.now();
     this._updateState({ currentPhase: 'HYPOTHESIZE', phaseTimings });
-    this.logger.info('HYPOTHESIZE', iteration, 'phase.start', '结合调研成果与瓶颈诊断，生成可证伪假设与代码修改方案...');
 
-    const proposal = await this.agent.proposeHypothesisAndPatch({
+    const { proposal, critique, leadDecision } = await this.coordinator.coordinateProposalAndCritique({
+      iteration,
       research,
       diagnosis,
       currentEval: this._latestEval,
       memoryMd,
       domain: this.config.domain,
       editableFiles: this.config.editableFiles,
-      iteration,
       history: this.state.iterations,
-      logger: this.logger,
     });
     phaseTimings.HYPOTHESIZE = Date.now() - p3Start;
 
@@ -492,20 +485,28 @@ export class AutoResearchOrchestrator extends EventEmitter {
       expectedImpact: proposal.expectedImpact,
       riskLevel: proposal.riskLevel || 'medium',
       targetFile: proposal.targetFile || this.config.editableFiles[0],
+      authorAgent: 'sub-engineer',
+    });
+    this.memory.saveIterationArtifact(iteration, 'critique.json', {
+      ...critique,
+      reviewerAgent: 'sub-critic',
+      leadDecision,
     });
 
-    this.logger.info('HYPOTHESIZE', iteration, 'phase.end', `提出假设 [${proposal.riskLevel || 'medium'}]: ${proposal.title}`, {
+    this.logger.info('HYPOTHESIZE', iteration, 'phase.end', `[代码工程师 + 风控审查官] 假设「${proposal.title}」评审结论: ${critique.verdict} (风险分 ${critique.riskScore}/10)`, {
+      agentId: 'sub-engineer',
       durationMs: phaseTimings.HYPOTHESIZE,
       location: { file: proposal.targetFile, artifactPath: proposalArtifact },
-      data: { expectedImpact: proposal.expectedImpact, riskLevel: proposal.riskLevel },
+      data: { expectedImpact: proposal.expectedImpact, riskLevel: proposal.riskLevel, critiqueVerdict: critique.verdict, riskScore: critique.riskScore },
     });
     await this._delay(this.config.stepDelayMs);
 
     // ------------------------------------------------------------------
-    // PHASE 4: EXPERIMENT (独立实验 — 沙箱补丁 + 隔离执行)
+    // PHASE 4: EXPERIMENT (次智能体：实验分析师执行隔离沙箱实验)
     // ------------------------------------------------------------------
     const p4Start = Date.now();
     this._updateState({ currentPhase: 'EXPERIMENT', phaseTimings });
+    this.coordinator.setAgentStatus('sub-experimenter', 'WORKING', `应用补丁并执行沙箱评测: ${this.config.evalCommand}`);
     const targetFile = proposal.targetFile || this.config.editableFiles[0];
     let patchResult = null;
     let execResult = null;
@@ -520,14 +521,16 @@ export class AutoResearchOrchestrator extends EventEmitter {
         'EXPERIMENT',
         iteration,
         'sandbox.patch_applied',
-        `补丁已应用至 ${targetFile} (+${patchResult.stats.additions} / -${patchResult.stats.deletions} 行)`,
+        `[实验分析师] 补丁已应用至 ${targetFile} (+${patchResult.stats.additions} / -${patchResult.stats.deletions} 行)`,
         {
+          agentId: 'sub-experimenter',
           location: { file: targetFile, artifactPath: diffPath },
           data: patchResult.stats,
         },
       );
 
-      this.logger.info('EXPERIMENT', iteration, 'sandbox.exec_start', `启动独立实验评测: ${this.config.evalCommand}`, {
+      this.logger.info('EXPERIMENT', iteration, 'sandbox.exec_start', `[实验分析师] 启动独立实验评测: ${this.config.evalCommand}`, {
+        agentId: 'sub-experimenter',
         location: { command: this.config.evalCommand },
       });
 
@@ -540,8 +543,9 @@ export class AutoResearchOrchestrator extends EventEmitter {
         'EXPERIMENT',
         iteration,
         'sandbox.exec_done',
-        `实验进程退出 (code=${execResult.exitCode}, timeout=${execResult.timedOut}, ${execResult.durationMs}ms)`,
+        `[实验分析师] 实验进程退出 (code=${execResult.exitCode}, timeout=${execResult.timedOut}, ${execResult.durationMs}ms)`,
         {
+          agentId: 'sub-experimenter',
           durationMs: phaseTimings.EXPERIMENT,
           location: { command: this.config.evalCommand, artifactPath: execResult.exitCode === 0 ? stdoutPath : stderrPath },
           data: { exitCode: execResult.exitCode, timedOut: execResult.timedOut, execDurationMs: execResult.durationMs },
@@ -558,18 +562,22 @@ export class AutoResearchOrchestrator extends EventEmitter {
         severity: 'ERROR',
         summary: err.message,
         rootCause: isSandboxGuard
-          ? '研究代理尝试修改不可变评测文件或越界路径，被沙箱安全边界拦截。'
+          ? '代码工程师尝试修改不可变评测文件或越界路径，被沙箱安全边界拦截。'
           : '补丁应用过程发生文件写入错误。',
         evidence: err.stack || err.message,
         suggestedFix: `仅允许修改白名单文件: [${this.config.editableFiles.join(', ')}]`,
         location: { file: targetFile },
       });
+      fault.responsibleAgent = 'sub-engineer';
+      fault.criticVerdict = critique.verdict;
       this.logger.error('EXPERIMENT', iteration, 'sandbox.patch_failed', fault.summary, {
+        agentId: 'sub-experimenter',
         durationMs: phaseTimings.EXPERIMENT,
         location: fault.location,
         fault,
       });
     }
+    this.coordinator.setAgentStatus('sub-experimenter', 'IDLE', null);
     await this._delay(this.config.stepDelayMs);
 
     // ------------------------------------------------------------------
@@ -594,6 +602,9 @@ export class AutoResearchOrchestrator extends EventEmitter {
           targetFile,
           unifiedDiff: patchResult?.unifiedDiff || '',
         });
+        fault.responsibleAgent = 'sub-engineer';
+        fault.criticVerdict = critique.verdict;
+        fault.criticNote = critique.summary;
         evaluation = {
           primaryMetric: null,
           secondary: {},
@@ -687,6 +698,9 @@ export class AutoResearchOrchestrator extends EventEmitter {
             unifiedDiff: patchResult?.unifiedDiff || '',
             evalDetails: evaluation,
           });
+          fault.responsibleAgent = 'sub-engineer';
+          fault.criticVerdict = critique.verdict;
+          fault.criticNote = critique.summary;
           // Automatic Git Ratchet Rollback
           gitResult = this.sandbox.rollbackFailed({
             iteration,
@@ -749,28 +763,28 @@ export class AutoResearchOrchestrator extends EventEmitter {
     await this._delay(this.config.stepDelayMs);
 
     // ------------------------------------------------------------------
-    // PHASE 6: ANALYZE (分析结果 & 更新长期记忆)
+    // PHASE 6: ANALYZE (实验分析师复盘 + 主协调官决策更新 MEMORY.md)
     // ------------------------------------------------------------------
     const p6Start = Date.now();
     this._updateState({ currentPhase: 'ANALYZE', phaseTimings });
 
-    const analysis = await this.agent.analyzeOutcome({
+    const analysis = await this.coordinator.coordinateAnalysisAndNextStep({
+      iteration,
       hypothesis: proposal,
       evaluation,
       previousBest: prevBest,
       direction: this.config.direction,
       status,
       fault,
-      iteration,
       maxIterations: this.config.maxIterations,
       targetMetric: this.config.targetMetric,
-      logger: this.logger,
     });
     this._lastAnalysis = analysis;
     phaseTimings.ANALYZE = Date.now() - p6Start;
 
     const analysisArtifact = this.memory.saveIterationArtifact(iteration, 'analysis.json', analysis);
-    this.logger.info('ANALYZE', iteration, 'phase.end', analysis.summary, {
+    this.logger.info('ANALYZE', iteration, 'phase.end', `[实验分析师] ${analysis.summary}`, {
+      agentId: 'sub-experimenter',
       durationMs: phaseTimings.ANALYZE,
       location: { artifactPath: analysisArtifact },
       data: { keyTakeaways: analysis.keyTakeaways, nextResearchFocus: analysis.nextResearchFocus },
@@ -801,6 +815,8 @@ export class AutoResearchOrchestrator extends EventEmitter {
       nextResearchFocus: analysis.nextResearchFocus,
       referenceCount: research.references.length,
       onlineStatus: research.onlineStatus,
+      critiqueVerdict: critique.verdict,
+      critiqueRiskScore: critique.riskScore,
       fault: fault
         ? {
             faultCode: fault.faultCode,
@@ -810,6 +826,8 @@ export class AutoResearchOrchestrator extends EventEmitter {
             summary: fault.summary,
             rootCause: fault.rootCause,
             suggestedFix: fault.suggestedFix,
+            responsibleAgent: fault.responsibleAgent || 'sub-engineer',
+            criticVerdict: fault.criticVerdict || null,
             location: fault.location,
           }
         : null,

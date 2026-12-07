@@ -5,6 +5,8 @@ import { AutoResearchOrchestrator } from './src/engine/orchestrator.mjs';
 import { BUILTIN_TEMPLATES, getTemplateById, PROJECT_ROOT } from './src/templates.mjs';
 import { StructuredLogger } from './src/logger/structuredLogger.mjs';
 import { GitRepoManager } from './src/engine/gitManager.mjs';
+import { MultiAgentCoordinator } from './src/engine/multiAgent.mjs';
+import { ResearchMemoryStore } from './src/engine/memory.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0] || 'help';
@@ -127,6 +129,31 @@ async function main() {
     return;
   }
 
+  if (cmd === 'agents') {
+    const runId = args[1];
+    if (!runId) {
+      console.error('用法: node cli.mjs agents <runId>');
+      process.exit(1);
+    }
+    const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+    if (!fs.existsSync(runDir)) {
+      console.error(`未找到运行目录: ${runDir}`);
+      process.exit(1);
+    }
+    const store = new ResearchMemoryStore(runDir);
+    const state = store.readState();
+    const msgs = MultiAgentCoordinator.readAgentBus(runDir);
+    console.log(`\nRun ${runId} 多智能体协同统计 (1 主协调官 + 5 次智能体):\n`);
+    for (const a of state?.multiAgent?.agents || []) {
+      console.log(`  ${a.icon} ${a.name} [${a.id}] — 调用 ${a.calls} 次 | 耗时 ${a.totalDurationMs}ms | 告警 ${a.warnings} | 异常 ${a.errors} | 模型 ${a.model}`);
+    }
+    console.log(`\n通信总线消息总数: ${msgs.length} (最近 12 条):`);
+    for (const m of msgs.slice(-12)) {
+      console.log(`  [${m.id}] Iter #${m.iteration} [${m.phase}] ${m.fromName} -> ${m.toName} (${m.type}/${m.status}): ${m.summary}`);
+    }
+    return;
+  }
+
   if (cmd === 'git') {
     const sub = args[1] || 'status';
     if (sub === 'status') {
@@ -188,6 +215,7 @@ async function main() {
   node cli.mjs run --template hybrid-search-ranker --iterations 4
   node cli.mjs run --workspace <dir> --editable target.mjs --eval "node eval.mjs" --provider openai-compatible --api-key <key> --model gpt-4o-mini
   node cli.mjs diagnose <runId>
+  node cli.mjs agents <runId>
   node cli.mjs git status
   node cli.mjs git commit "<message>"
   node cli.mjs git log [runId]
