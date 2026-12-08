@@ -14,10 +14,19 @@ import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
 import { generateRunReport } from './src/submission/reportGenerator.mjs';
 import { curatedToBibtex, enrichReferenceMetadata, listAllLiterature } from './src/engine/curatedLiterature.mjs';
-import { buildRunIdeaEvolution, getIdeaById, getIdeaCatalog } from './src/engine/ideaCatalog.mjs';
+import {
+  buildRunIdeaEvolution,
+  createCustomIdeaAndScore,
+  deleteCustomPersistedIdea,
+  evolveIdeaAndPersist,
+  getIdeaById,
+  getIdeaCatalog,
+} from './src/engine/ideaCatalog.mjs';
+import { evaluateIdeaTaste, loadTasteSkillSpec } from './src/engine/tasteSkill.mjs';
+import { ResearchAgentClient } from './src/engine/llmClient.mjs';
 import { surveyLiterature } from './src/engine/researchTools.mjs';
 
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';
 const SERVER_STARTED_AT = new Date().toISOString();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -267,10 +276,46 @@ export function createServer() {
         return sendJson(res, 200, { templates: BUILTIN_TEMPLATES });
       }
 
-      // ---------------- Research Idea Evolution & Literature Provenance ----------------
+      // ---------------- Research Idea Evolution, Taste Sub-Agent & Literature Provenance ----------------
+      if (pathname === '/api/taste/skill' && method === 'GET') {
+        return sendJson(res, 200, loadTasteSkillSpec());
+      }
       if (pathname === '/api/ideas' && method === 'GET') {
         const track = parsedUrl.searchParams.get('track') || 'ALL';
         return sendJson(res, 200, getIdeaCatalog({ track }));
+      }
+      if (pathname === '/api/ideas/custom' && method === 'POST') {
+        const body = await readBodyJson(req);
+        const llmClient = body.llm?.provider ? new ResearchAgentClient(body.llm) : null;
+        const created = await createCustomIdeaAndScore(body, { llmClient });
+        return sendJson(res, 201, { idea: created, catalog: getIdeaCatalog({ track: 'ALL' }) });
+      }
+      const customDelMatch = pathname.match(/^\/api\/ideas\/custom\/([^/]+)$/);
+      if (customDelMatch && method === 'DELETE') {
+        const removed = deleteCustomPersistedIdea(decodeURIComponent(customDelMatch[1]));
+        if (!removed) return sendJson(res, 404, { error: '仅可删除动态生成的自定义/迭代 Idea 节点' });
+        return sendJson(res, 200, { ok: true, catalog: getIdeaCatalog({ track: 'ALL' }) });
+      }
+      const ideaReviewMatch = pathname.match(/^\/api\/ideas\/([^/]+)\/review$/);
+      if (ideaReviewMatch && method === 'POST') {
+        const ideaId = decodeURIComponent(ideaReviewMatch[1]);
+        const idea = getIdeaById(ideaId);
+        if (!idea) return sendJson(res, 404, { error: `Idea not found: ${ideaId}` });
+        const body = await readBodyJson(req);
+        const llmClient = body.llm?.provider ? new ResearchAgentClient(body.llm) : null;
+        const review = await evaluateIdeaTaste(idea, { llmClient, forceRecompute: Boolean(body.forceRecompute) });
+        return sendJson(res, 200, { ideaId, review });
+      }
+      const ideaIterMatch = pathname.match(/^\/api\/ideas\/([^/]+)\/iterate$/);
+      if (ideaIterMatch && method === 'POST') {
+        const ideaId = decodeURIComponent(ideaIterMatch[1]);
+        const body = await readBodyJson(req);
+        const llmClient = body.llm?.provider ? new ResearchAgentClient(body.llm) : null;
+        const result = await evolveIdeaAndPersist(ideaId, {
+          userGuidance: body.userGuidance || '',
+          llmClient,
+        });
+        return sendJson(res, 201, { ...result, catalog: getIdeaCatalog({ track: body.track || 'ALL' }) });
       }
       const ideaDetailMatch = pathname.match(/^\/api\/ideas\/([^/]+)$/);
       if (ideaDetailMatch && method === 'GET') {

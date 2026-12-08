@@ -12,7 +12,8 @@ import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
 import { generateRunReport } from './src/submission/reportGenerator.mjs';
 import { curatedToBibtex, listAllLiterature } from './src/engine/curatedLiterature.mjs';
-import { buildRunIdeaEvolution, getIdeaCatalog } from './src/engine/ideaCatalog.mjs';
+import { buildRunIdeaEvolution, evolveIdeaAndPersist, getIdeaById, getIdeaCatalog } from './src/engine/ideaCatalog.mjs';
+import { evaluateIdeaTaste, loadTasteSkillSpec, TASTE_AXES } from './src/engine/tasteSkill.mjs';
 import { surveyLiterature } from './src/engine/researchTools.mjs';
 
 const args = process.argv.slice(2);
@@ -110,6 +111,50 @@ async function main() {
     console.log(`可读追踪日志: ${path.join(runDir, 'trace.log')}`);
     console.log(`长期记忆文档: ${path.join(runDir, 'MEMORY.md')}`);
     console.log(`实验台账 TSV: ${path.join(runDir, 'results.tsv')}`);
+    return;
+  }
+
+  if (cmd === 'taste') {
+    if (flags.skill) {
+      const spec = loadTasteSkillSpec();
+      console.log(`\nSkill: ${spec.name} (installed=${spec.installed})\n路径: ${spec.skillPath}\n`);
+      console.log(spec.markdown);
+      return;
+    }
+    const targetId = args[1] && !args[1].startsWith('--') ? args[1] : null;
+    if (!targetId) {
+      const cat = getIdeaCatalog({ track: flags.track || 'ALL' });
+      console.log('\n================== 科研品味审稿官 (Area Chair Sub-Agent) 6 维校准评分总表 ==================\n');
+      for (const n of cat.timeline) {
+        const tr = n.tasteReview;
+        console.log(`[${n.version.padEnd(7)}] ${String(tr?.overallScore ?? '—').padStart(4)}/10  [${(tr?.verdict || '—').padEnd(26)}]  ${n.title}`);
+      }
+      console.log('\n提示: 运行 `node cli.mjs taste <ideaId> [--iterate] [--guidance "..."]` 查看单篇毒舌评审或触发子Agent迭代。');
+      return;
+    }
+    const idea = getIdeaById(targetId);
+    if (!idea) {
+      console.error(`未找到 Idea: ${targetId}`);
+      process.exit(1);
+    }
+    if (flags.iterate) {
+      const res = await evolveIdeaAndPersist(targetId, { userGuidance: flags.guidance || '' });
+      console.log(`\n🎩 品味子智能体已完成迭代升级: ${idea.version} (${res.previousReview.overallScore}/10) -> ${res.nextIdea.version} (${res.nextIdea.tasteReview.overallScore}/10, Δ=${res.scoreDelta >= 0 ? '+' : ''}${res.scoreDelta})`);
+      console.log(`新标题: ${res.nextIdea.title}`);
+      console.log(`核心机制:\n${res.nextIdea.coreMechanism}`);
+      return;
+    }
+    const rev = await evaluateIdeaTaste(idea);
+    console.log(`\n🎩 [${idea.version}] ${idea.title}`);
+    console.log(`综合品味得分: ${rev.overallScore}/10 · ${rev.verdictCn} (${rev.verdict})`);
+    for (const ax of TASTE_AXES) {
+      console.log(`  - ${ax.name.padEnd(14)} (${Math.round(ax.weight * 100)}%): ${rev.scores[ax.id]}/10`);
+    }
+    console.log(`\n⚔️ Killer Trivial Baseline: ${rev.killerBaseline}`);
+    console.log(`\n🔥 Reviewer #2 三大挑刺:`);
+    for (const c of rev.harshCritiques || []) {
+      console.log(`  * [${c.type}] ${c.title}\n    ${c.detail}`);
+    }
     return;
   }
 
@@ -362,6 +407,7 @@ async function main() {
 
 用法:
   node cli.mjs templates
+  node cli.mjs taste [--skill] | node cli.mjs taste <ideaId> [--iterate] [--guidance "<修改方向>"]
   node cli.mjs ideas [--track ALL|wam-icml|edge-cloud|ml|ir]
   node cli.mjs ideas <runId>
   node cli.mjs literature [--domain ALL|wam-icml|edge-cloud|ml|ir] [--org big-tech|university|lab] [--query "<kw>"] [--online]

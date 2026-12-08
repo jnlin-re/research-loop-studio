@@ -14,7 +14,7 @@
         <div class="brand-logo">AR</div>
         <div>
           <h1>AutoResearch Loop Studio</h1>
-          <p class="brand-sub">多智能体主从协同（1 主协调官 + 5 次智能体）· Git Ratchet · 故障根因追踪</p>
+          <p class="brand-sub">多智能体主从协同（1 主协调官 + 6 次智能体，含🎩品味审稿官）· 单卡 A100 80GB · Git Ratchet</p>
         </div>
       </div>
 
@@ -89,13 +89,15 @@
             <div class="idea-hero-top">
               <div>
                 <div class="run-meta-tags" style="margin-bottom:4px;">
-                  <span class="pill pill-keep">实时文献调研已完成</span>
-                  <span class="mono-tag">顶会 · 大厂 · 名校 · 知名实验室全标识溯源</span>
+                  <span class="pill pill-keep">🎩 research-taste-critic Skill 已激活</span>
+                  <span class="mono-tag">1 × A100 80GB (node106 单卡配额) · 顶会/大厂/名校全溯源</span>
                 </div>
-                <h2 style="margin:0;font-size:18px;">💡 科研 Idea 演进脉络 &amp; 来源论文溯源中心</h2>
-                <p class="muted" style="margin:4px 0 0;font-size:12.5px;">清晰记录「目前主攻 Idea」与「历史过渡/否决 Idea」，完整复盘每一次更新转向的技术原因，并逐篇标注来源顶会与机构实验室。</p>
+                <h2 style="margin:0;font-size:18px;">💡 科研 Idea 演进脉络、品味审稿打分 &amp; 来源论文溯源中心</h2>
+                <p class="muted" style="margin:4px 0 0;font-size:12.5px;">由独立的 <strong>🎩 科研品味审稿子智能体（Area Chair）</strong> 按 Hamming / 何恺明 / Stanford 反通胀 6 维量表对历史与当前 Idea 逐项打分挑刺，并驱动零膨胀减法迭代。</p>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button id="btnOpenTasteSkill" class="btn btn-secondary btn-sm" title="查看 research-taste-critic 科研品味评审 Skill 四大准则与 6 维校准量表">🎩 品味 Skill 量表</button>
+                <button id="btnOpenCustomIdea" class="btn btn-primary btn-sm" title="提交你的新研究构想，立即让品味子智能体打分并迭代">+ 新建 Idea 让子Agent打分</button>
                 <button id="btnBackToDashboard" class="btn btn-secondary btn-sm hidden">← 返回当前实验监控台</button>
               </div>
             </div>
@@ -264,7 +266,7 @@
           <!-- Lower Workbench Tabs -->
           <section class="card workbench-card">
             <div class="tabs-bar">
-              <button class="tab-btn active" data-tab="agents">🤖 多智能体协同 (<span id="tabAgentBadge">6</span>)</button>
+              <button class="tab-btn active" data-tab="agents">🤖 多智能体协同 (<span id="tabAgentBadge">7</span>)</button>
               <button class="tab-btn" data-tab="ideas">💡 Idea 演进与来源论文 (<span id="tabIdeaBadge">0</span>)</button>
               <button class="tab-btn" data-tab="faults">🎯 故障根因定位 (<span id="tabFaultBadge">0</span>)</button>
               <button class="tab-btn" data-tab="inspector">🔬 迭代详情与 Diff 解剖</button>
@@ -278,7 +280,7 @@
               <div class="agents-topology-wrap">
                 <div id="leadAgentSlot" class="lead-agent-slot"></div>
                 <div class="topology-connector">
-                  <span>▼ 主智能体统筹派发任务（调研员 & 诊断专家并行执行 · 风控官前置审查） ▲ 次智能体回报结果与告警</span>
+                  <span>▼ 主智能体统筹派发任务（调研员 &amp; 诊断专家并行执行 · 风控官 &amp; 🎩品味审稿官并行前置审查） ▲ 次智能体回报结果与告警</span>
                 </div>
                 <div id="subAgentsGrid" class="sub-agents-grid"></div>
               </div>
@@ -294,6 +296,7 @@
                       <option value="sub-diagnostician">🩺 诊断专家</option>
                       <option value="sub-engineer">🛠️ 代码工程师</option>
                       <option value="sub-critic">🛡️ 风控审查官</option>
+                      <option value="sub-taste-arbiter">🎩 品味审稿官</option>
                       <option value="sub-experimenter">🧪 实验分析师</option>
                     </select>
                   </div>
@@ -411,6 +414,7 @@
                   <option value="sub-diagnostician">🩺 诊断专家</option>
                   <option value="sub-engineer">🛠️ 代码工程师</option>
                   <option value="sub-critic">🛡️ 风控审查官</option>
+                  <option value="sub-taste-arbiter">🎩 品味审稿官</option>
                   <option value="sub-experimenter">🧪 实验分析师</option>
                 </select>
                 <select id="logIterFilter">
@@ -633,6 +637,67 @@
         <button id="btnClosePaperModal" class="btn-icon">✕</button>
       </div>
       <div id="paperModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Research Taste Skill Specification Modal -->
+  <div id="tasteSkillModal" class="modal hidden">
+    <div class="modal-backdrop" id="tasteSkillBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>🎩 科研品味评审 Skill (research-taste-critic) · 四大法典与 6 维反通胀量表</h3>
+        <button id="btnCloseTasteSkill" class="btn-icon">✕</button>
+      </div>
+      <div id="tasteSkillBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Custom Idea Submission & Sub-Agent Taste Scoring Modal -->
+  <div id="customIdeaModal" class="modal hidden">
+    <div class="modal-backdrop" id="customIdeaBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>+ 提交自定义 Idea · 触发🎩科研品味子智能体打分</h3>
+        <button id="btnCloseCustomIdea" class="btn-icon">✕</button>
+      </div>
+      <form id="customIdeaForm" class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>所属研究赛道</label>
+            <select id="customIdeaTrack">
+              <option value="wam-icml">ICML 2027 · 流式 WAM 算法赛道</option>
+              <option value="edge-cloud">IEEE ICDCS 2027 · 边云协同系统赛道</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>版本号 / 目标会议</label>
+            <div style="display:flex;gap:6px;">
+              <input id="customIdeaVersion" type="text" value="v3.2-Custom" style="width:42%;" />
+              <input id="customIdeaVenue" type="text" value="ICML 2027" style="width:58%;" />
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Idea 核心标题</label>
+          <input id="customIdeaTitle" type="text" placeholder="例如：基于闭式马氏新息门控的跨底座零微调流式 WAM 推理" required />
+        </div>
+        <div class="form-row">
+          <label>一句话核心卖点 (One-Liner)</label>
+          <input id="customIdeaOneLiner" type="text" placeholder="说明做减法砍掉了什么包袱、解决了什么反直觉痛点" />
+        </div>
+        <div class="form-row">
+          <label>核心技术机制、极简基线对比与理论/系统边界</label>
+          <textarea id="customIdeaMechanism" class="bib-input" placeholder="详细描述核心算子/调度律、是否为 0 新增神经网络、如何击败 5~15 行极简基线（如 EMA / 1-Slot Overwrite）及失效边界..."></textarea>
+        </div>
+        <div class="form-row">
+          <label>硬件算力约束（默认严守 node106 单张 A100 80GB 配额）</label>
+          <input id="customIdeaHardware" type="text" value="严守单卡配额：1 × NVIDIA A100 (80GB @ node106) + 边缘 RTX 4060 (8GB) + i9 控台" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btnCancelCustomIdea" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">🎩 提交并由品味子智能体打分</button>
+        </div>
+      </form>
     </div>
   </div>
 

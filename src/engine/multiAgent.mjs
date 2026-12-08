@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { ResearchAgentClient } from './llmClient.mjs';
 import { conductResearch } from './researchTools.mjs';
 import { reviewCodeRisks } from './criticRules.mjs';
+import { scoreIterationProposalTaste } from './tasteSkill.mjs';
 
 /**
  * Built-in Multi-Agent Roster: 1 Lead Coordinator + 5 Specialized Sub-Agents.
@@ -61,6 +62,15 @@ export const AGENT_ROSTER = [
     tier: 'subagent',
     icon: '🛡️',
     responsibility: '在实验执行前对补丁进行静态安全校验、重复失败检查与数值/过拟合风险评审',
+  },
+  {
+    id: 'sub-taste-arbiter',
+    name: '次智能体 · 科研品味审稿官',
+    shortName: '品味审稿官',
+    role: 'taste-arbiter',
+    tier: 'subagent',
+    icon: '🎩',
+    responsibility: '加载 research-taste-critic Skill，按 Hamming / 何恺明 / Stanford 6 维量表对 Idea 与假设打分，拦截缝合臃肿并给出减法迭代处方',
   },
   {
     id: 'sub-experimenter',
@@ -438,36 +448,64 @@ export class MultiAgentCoordinator extends EventEmitter {
 
     let { __busSummary: _ps, __busPayload: _pp, ...proposal } = proposalRes;
 
-    // Dispatch Sub-Critic to review the engineer's patch before running experiment!
-    this.setAgentStatus('lead-coordinator', 'WAITING', '等待风控审查官完成补丁安全与科学评审...');
+    // Dispatch Sub-Critic (safety/crash guard) AND Sub-Taste-Arbiter (Research Taste Skill 6-axis scoring) IN PARALLEL!
+    this.setAgentStatus('lead-coordinator', 'WAITING', '并行调度风控审查官与科研品味审稿官评审方案...');
 
-    const critiqueRes = await this.dispatchSubAgent({
-      agentId: 'sub-critic',
-      iteration,
-      phase: 'HYPOTHESIZE',
-      taskSummary: `评审代码工程师提交的方案「${proposal.title}」是否存在越权/发散/重复失败风险`,
-      workFn: async () => {
-        const review = await this._runCriticReview({
-          proposal,
-          editableFiles,
-          memoryMd,
-          history,
-          iteration,
-        });
-        return {
-          ...review,
-          __busStatus: review.verdict === 'APPROVE' ? 'OK' : 'WARN',
-          __busSummary: `[${review.verdict}] ${review.summary}`,
-          __busPayload: {
-            verdict: review.verdict,
-            riskScore: review.riskScore,
-            warnings: review.warnings,
-          },
-        };
-      },
-    });
+    const [critiqueRes, tasteRes] = await Promise.all([
+      this.dispatchSubAgent({
+        agentId: 'sub-critic',
+        iteration,
+        phase: 'HYPOTHESIZE',
+        taskSummary: `评审代码工程师提交的方案「${proposal.title}」是否存在越权/发散/重复失败风险`,
+        workFn: async () => {
+          const review = await this._runCriticReview({
+            proposal,
+            editableFiles,
+            memoryMd,
+            history,
+            iteration,
+          });
+          return {
+            ...review,
+            __busStatus: review.verdict === 'APPROVE' ? 'OK' : 'WARN',
+            __busSummary: `[${review.verdict}] ${review.summary}`,
+            __busPayload: {
+              verdict: review.verdict,
+              riskScore: review.riskScore,
+              warnings: review.warnings,
+            },
+          };
+        },
+      }),
+      this.dispatchSubAgent({
+        agentId: 'sub-taste-arbiter',
+        iteration,
+        phase: 'HYPOTHESIZE',
+        taskSummary: `加载 research-taste-critic Skill 对假设「${proposal.title}」进行 6 维科研品味打分`,
+        workFn: async () => {
+          const taste = scoreIterationProposalTaste({
+            proposal,
+            diagnosis,
+            domain,
+            iteration,
+          });
+          return {
+            ...taste,
+            __busStatus: taste.overallScore >= 6.8 ? 'OK' : 'WARN',
+            __busSummary: `[品味得分 ${taste.overallScore}/10 · ${taste.verdict}] ${taste.advice}`,
+            __busPayload: {
+              overallScore: taste.overallScore,
+              verdict: taste.verdict,
+              scores: taste.scores,
+            },
+          };
+        },
+      }),
+    ]);
 
+    const { __busSummary: _ts, __busStatus: _tst, __busPayload: _tp, ...tasteAssessment } = tasteRes;
     let { __busSummary: _cs, __busStatus: _cst, __busPayload: _cp, ...critique } = critiqueRes;
+    critique.tasteAssessment = tasteAssessment;
     let autoRepaired = false;
     let repairNote = null;
 
@@ -541,6 +579,7 @@ export class MultiAgentCoordinator extends EventEmitter {
           },
         });
         const { __busSummary: _rcs, __busStatus: _rcst, __busPayload: _rcp, ...reCritique } = recheckRes;
+        reCritique.tasteAssessment = tasteAssessment;
         critique = reCritique;
       }
     }

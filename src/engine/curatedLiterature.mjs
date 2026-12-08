@@ -632,6 +632,59 @@ export const CURATED_LITERATURE = {
 
   general: [
     {
+      source: 'curated-paper',
+      key: 'si2024llmideas',
+      title: 'Can LLMs Generate Novel Research Ideas? A Large-Scale Human Study with 100+ NLP Researchers',
+      authors: 'Si, Chenglei and Yang, Diyi and Hashimoto, Tatsunori',
+      year: 2024,
+      arxivId: '2409.04109',
+      url: 'https://arxiv.org/abs/2409.04109',
+      venue: {
+        badge: 'ICLR 2025 · Oral',
+        fullName: '13th International Conference on Learning Representations (ICLR 2025 Oral)',
+        tier: 'top-conf',
+        trackTag: '科研品味与评审理论',
+      },
+      institutions: [
+        { name: 'Stanford University (斯坦福大学)', short: 'Stanford', type: 'university' },
+        { name: 'Stanford NLP Group', short: 'Stanford NLP', type: 'lab' },
+      ],
+      summary: '组织 100+ 研究者对大模型与人类专家提出的科研 Idea 进行双盲评审，发现 LLM 生成 Idea 新颖度显著更高但可行性偏弱，且模型自评存在严重分数通胀，必须引入解耦的对抗式可行性校准。',
+      keyTechniques: ['research taste calibration', 'novelty vs feasibility tradeoff', 'anti-inflation peer review'],
+      inspiration: {
+        borrowed: '直接支撑我们科研品味审稿子智能体（sub-taste-arbiter）的「反自评通胀校准（5.0 锚定顶会拒稿中位数）」与「不对称算力可行性权重」。',
+        limitation: '仅聚焦单轮静态 NLP 提案生成，未与真实可执行代码沙箱及闭环负反馈迭代结合。',
+        ourDelta: '将对抗式品味打分器嵌入多智能体闭环，强制要求每次升级采用「减法优先（零新增神经网络）」并落回真实沙箱验证。',
+      },
+    },
+    {
+      source: 'curated-paper',
+      key: 'lu2024aiscientist',
+      title: 'The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery',
+      authors: 'Lu, Chris and Lu, Cong and Lange, Robert Tjarko and Foerster, Jakob and Clune, Jeff and Ha, David',
+      year: 2024,
+      arxivId: '2408.06292',
+      url: 'https://arxiv.org/abs/2408.06292',
+      venue: {
+        badge: 'arXiv 2024 · Sakana 旗舰',
+        fullName: 'Sakana AI / Oxford / UBC Automated Scientific Discovery Report (arXiv:2408.06292)',
+        tier: 'tech-report',
+        trackTag: '科研品味与评审理论',
+      },
+      institutions: [
+        { name: 'Sakana AI', short: 'Sakana AI', type: 'big-tech' },
+        { name: 'University of Oxford (牛津大学)', short: 'Oxford', type: 'university' },
+        { name: 'University of British Columbia', short: 'UBC', type: 'university' },
+      ],
+      summary: '构建从 Idea 生成、实验迭代、论文撰写到模仿 NeurIPS/ICLR 审稿标准的自动同行评审代理（Automated Reviewer），并通过盲审对照证实结构化审稿反馈可显著指导下一轮 Idea 筛选。',
+      keyTechniques: ['automated NeurIPS/ICLR reviewer', '1-10 calibrated rubric', 'closed-loop idea refinement'],
+      inspiration: {
+        borrowed: '借鉴其对齐顶会 Area Chair 的 1~10 分制量表、拒稿/接收阈值锚点以及 Killer Baseline 质询机制。',
+        limitation: '通用审稿提示词容易容忍“模块堆叠（A+B+C）”式刷点方案，缺乏针对系统臃肿与单卡算力不对称性的品味约束。',
+        ourDelta: '融合 Hamming 问题本质性检验与何恺明/Schulman 奥卡姆简洁剃刀，打造专治“缝合怪”的 6 维科研品味 Skill。',
+      },
+    },
+    {
       source: 'curated-github',
       key: 'karpathy2025autoresearch',
       title: 'karpathy/autoresearch — Bounded Ratchet Loop for Autonomous ML Iteration',

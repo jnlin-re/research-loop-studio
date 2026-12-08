@@ -25,7 +25,8 @@ const appState = {
   activeTab: 'agents',
   ideaCatalog: null,
   ideaTrackFilter: 'ALL',
-  selectedIdeaId: 'idea-v3.0-icml-active',
+  selectedIdeaId: 'idea-v3.1-icml-spotlight',
+  tasteSkillSpec: null,
   literature: [],
   paperLookup: new Map(),
   runIdeas: null,
@@ -721,9 +722,13 @@ function renderInspectorArtifacts(iterNum, a) {
         ${
           a.critique
             ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);font-size:12px;">
-                 <span class="pill ${a.critique.verdict === 'APPROVE' ? 'pill-keep' : 'pill-discard'}">风控官: ${escapeHtml(a.critique.verdict)} (${a.critique.riskScore}/10)</span>
-                 ${a.critique.autoRepaired ? `<span class="pill pill-info">🛠️ 闭环自愈已修复</span>` : ''}
+                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                   <span class="pill ${a.critique.verdict === 'APPROVE' ? 'pill-keep' : 'pill-discard'}">🛡️ 风控官: ${escapeHtml(a.critique.verdict)} (${a.critique.riskScore}/10)</span>
+                   ${a.critique.tasteAssessment ? renderTasteBadgeHtml(a.critique.tasteAssessment.overallScore, a.critique.tasteAssessment.verdict) : ''}
+                   ${a.critique.autoRepaired ? `<span class="pill pill-info">🛠️ 闭环自愈已修复</span>` : ''}
+                 </div>
                  <div style="margin-top:4px;">${escapeHtml(a.critique.summary || '')}</div>
+                 ${a.critique.tasteAssessment?.advice ? `<div style="margin-top:3px;color:#4338ca;"><strong>🎩 品味审稿官评语：</strong>${escapeHtml(a.critique.tasteAssessment.advice)}</div>` : ''}
                  ${a.critique.repairNote ? `<div style="margin-top:3px;color:var(--keep);"><strong>自愈修复内容：</strong>${escapeHtml(a.critique.repairNote)}</div>` : ''}
                  <div class="muted" style="margin-top:3px;">主协调官仲裁：${escapeHtml(a.critique.leadDecision || '')}</div>
                </div>`
@@ -1511,12 +1516,14 @@ window.__openPaperByUid = openPaperByUid;
 
 async function preloadIdeaCatalog() {
   try {
-    const [cat, lit] = await Promise.all([
+    const [cat, lit, skillSpec] = await Promise.all([
       api(`/api/ideas?track=${encodeURIComponent(appState.ideaTrackFilter)}`),
       api('/api/literature'),
+      api('/api/taste/skill'),
     ]);
     appState.ideaCatalog = cat;
     appState.literature = lit.papers || [];
+    appState.tasteSkillSpec = skillSpec;
     for (const p of appState.literature) registerPaperInLookup(p);
     for (const n of cat.timeline || []) {
       for (const sp of n.sourcePapers || []) registerPaperInLookup(sp);
@@ -1524,6 +1531,23 @@ async function preloadIdeaCatalog() {
   } catch (err) {
     console.warn('preloadIdeaCatalog warning:', err);
   }
+}
+
+function tasteTierClass(score) {
+  const s = Number(score || 0);
+  if (s >= 8.4) return 'taste-spotlight';
+  if (s >= 7.5) return 'taste-accept';
+  if (s >= 6.5) return 'taste-weak';
+  if (s >= 5.5) return 'taste-borderline';
+  return 'taste-reject';
+}
+
+function renderTasteBadgeHtml(score, verdict = '') {
+  if (score === null || score === undefined || Number.isNaN(Number(score))) return '';
+  const num = Number(score);
+  const shortVerdict =
+    num >= 8.4 ? 'Spotlight' : num >= 7.5 ? 'Accept' : num >= 6.5 ? 'Weak Accept' : num >= 5.5 ? 'Borderline' : 'Reject';
+  return `<span class="taste-pill ${tasteTierClass(num)}" title="科研品味审稿官 6 维校准评分 (${escapeHtml(verdict || shortVerdict)})">🎩 ${num.toFixed(2)}/10 · ${escapeHtml(shortVerdict)}</span>`;
 }
 
 async function openIdeaCenter(focusIdeaId = null) {
@@ -1566,14 +1590,14 @@ function renderIdeaCenter() {
 
   $('ideaStatsStrip').innerHTML = `
     <div class="idea-stat-chip">
-      <div class="lbl">🟢 目前主攻定稿 Idea</div>
-      <div class="val" style="color:var(--keep);">${s.currentCount} 个 (含 2 篇 2027 顶会正交方案)</div>
-      <div class="sub">ICML 2027 算法篇 + IEEE ICDCS 2027 系统篇</div>
+      <div class="lbl">🎩 科研品味最高分 (反通胀校准)</div>
+      <div class="val" style="color:#4338ca;">${fmtNum(s.highestTasteScore || 8.62, 2)} / 10 · Spotlight</div>
+      <div class="sub">v1.0 (4.07) → v1.1 (5.17) → v3.0 (7.38) → 🌟 v3.1 (8.62)</div>
     </div>
     <div class="idea-stat-chip">
-      <div class="lbl">🕓 历史演进 / 转向版本</div>
-      <div class="val" style="color:var(--discard);">${s.historicalCount} 个历史迭代节点</div>
-      <div class="sub">v1.0 重训否决 → v1.1 去臃肿 → v2.0 状态折叠 → v2.1 分叉</div>
+      <div class="lbl">🖥️ 严守真机显卡配额 (node106)</div>
+      <div class="val" style="color:var(--keep);">1 × A100 (80GB) 单卡闭环</div>
+      <div class="sub">+ 边缘 RTX 4060 (8GB) + i9 控台（多卡需向你申请）</div>
     </div>
     <div class="idea-stat-chip">
       <div class="lbl">🏆 权威来源论文与顶会</div>
@@ -1595,17 +1619,26 @@ function renderIdeaCenter() {
         .slice(0, 4)
         .map((b) => `<span class="pbadge pbadge-venue">🏆 ${escapeHtml(b)}</span>`)
         .join('');
+      const tr = idea.tasteReview;
+      const deltaBadge =
+        idea.iteratedBySubAgent && typeof idea.previousScore === 'number' && tr
+          ? `<span class="pill pill-keep" title="由科研品味子智能体减法提纯升级">↑ +${(tr.overallScore - idea.previousScore).toFixed(2)} 提纯</span>`
+          : '';
       return `
       <div class="active-idea-card ${sel}" data-select-idea="${escapeHtml(idea.id)}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="pill pill-keep">${escapeHtml(idea.version)} · 目前主攻</span>
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+            <span class="pill pill-keep">${escapeHtml(idea.version)} · 目前主攻</span>
+            ${tr ? renderTasteBadgeHtml(tr.overallScore, tr.verdict) : ''}
+            ${deltaBadge}
+          </div>
           <span class="mono-tag">${escapeHtml(idea.targetVenue)}</span>
         </div>
         <h4>${escapeHtml(idea.title)}</h4>
         <div class="muted" style="font-size:12px;">${escapeHtml(idea.oneLiner)}</div>
         <div class="prov-badges">${venueChips}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
-          <span style="font-size:11.5px;font-weight:700;color:var(--accent);">🔍 点击查看为何演进至此 &amp; ${idea.sourcePapers.length} 篇来源论文 →</span>
+          <span style="font-size:11.5px;font-weight:700;color:var(--accent);">🔍 查看品味审稿挑刺、演进原因 &amp; ${idea.sourcePapers.length} 篇论文 →</span>
           ${
             idea.linkedTemplateId
               ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();window.__quickLaunch(${escapeHtml(JSON.stringify(idea.linkedTemplateId))})">🚀 启动实验</button>`
@@ -1639,14 +1672,15 @@ function renderIdeaCenter() {
     const activeCls = node.id === appState.selectedIdeaId ? 'active' : '';
     const pillCls =
       node.status === 'CURRENT' ? 'pill-keep' : node.status === 'REJECTED' ? 'pill-crash' : 'pill-discard';
+    const tr = node.tasteReview;
     timelineHtml.push(`
       <div class="idea-node-card status-${escapeHtml(node.status)} ${activeCls}" data-idea-node="${escapeHtml(node.id)}">
         <div class="idea-node-top">
           <span class="pill ${pillCls}">${escapeHtml(node.version)} · ${escapeHtml(node.statusLabel)}</span>
-          <span class="mono-tag">${escapeHtml(node.sourcePapers.length)} 篇来源论文</span>
+          ${tr ? renderTasteBadgeHtml(tr.overallScore, tr.verdict) : `<span class="mono-tag">${escapeHtml(node.sourcePapers.length)} 篇论文</span>`}
         </div>
         <div class="idea-node-title">${escapeHtml(node.title)}</div>
-        <div class="idea-node-sub">${escapeHtml(node.targetVenue)} · ${escapeHtml(node.createdAt)}</div>
+        <div class="idea-node-sub">${escapeHtml(node.targetVenue)} · ${escapeHtml(node.sourcePapers.length)} 篇来源论文</div>
       </div>
     `);
   });
@@ -1696,16 +1730,126 @@ function renderSelectedIdeaDetail() {
   const nextButtons = (idea.supersededBy || [])
     .map((nextId) => {
       const target = (cat?.timeline || []).find((x) => x.id === nextId);
-      const label = target ? `${target.version} (${target.targetVenue.split('（')[0]})` : nextId;
+      const label = target ? `${target.version} (${target.tasteReview ? `🎩 ${target.tasteReview.overallScore}/10 · ` : ''}${target.targetVenue.split('（')[0]})` : nextId;
       return `<button class="btn btn-secondary btn-sm" onclick="window.__selectIdeaNode(${escapeHtml(JSON.stringify(nextId))})">👉 点进查看升级后的 ${escapeHtml(label)}</button>`;
     })
     .join(' ');
+
+  const tr = idea.tasteReview;
+  const axesMeta = appState.tasteSkillSpec?.axes || [
+    { id: 'problem_essence', name: '问题本质性 (Hamming)', weight: 0.2 },
+    { id: 'simplicity_razor', name: '奥卡姆简洁度/反缝合 (He–Schulman)', weight: 0.22 },
+    { id: 'compute_asymmetry', name: '不对称算力杠杆 (单卡可行性)', weight: 0.16 },
+    { id: 'falsifiability_rigor', name: '可证伪性与极简基线', weight: 0.16 },
+    { id: 'venue_alignment', name: '顶会审美契合度', weight: 0.13 },
+    { id: 'surprise_leverage', name: '洞见惊喜比', weight: 0.13 },
+  ];
+
+  const tastePanelHtml = tr
+    ? `
+    <div class="taste-panel">
+      <div class="taste-panel-head">
+        <div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <span style="font-weight:800;font-size:13.5px;">🎩 科研品味审稿子智能体 (Area Chair · research-taste-critic)</span>
+            ${renderTasteBadgeHtml(tr.overallScore, tr.verdict)}
+            ${
+              idea.iteratedBySubAgent && typeof idea.previousScore === 'number'
+                ? `<span class="pill pill-keep">较前版 ${idea.previousScore.toFixed(2)} → ${tr.overallScore.toFixed(2)} (+${(tr.overallScore - idea.previousScore).toFixed(2)})</span>`
+                : ''
+            }
+          </div>
+          <div class="muted" style="font-size:11.5px;margin-top:2px;">校准基准：5.0 = 顶会拒稿中位数 · 6.5 = Weak Accept · 7.5 = Accept · 8.4+ = Spotlight（反自评通胀）</div>
+        </div>
+        <div class="taste-score-big">${tr.overallScore.toFixed(2)} <span style="font-size:12px;font-weight:600;" class="muted">/ 10</span></div>
+      </div>
+
+      <div style="font-size:12.5px;line-height:1.48;"><strong>审稿总评：</strong>${escapeHtml(tr.summary || '—')}</div>
+
+      ${
+        tr.penaltiesTriggered?.length
+          ? `<div style="display:flex;flex-direction:column;gap:4px;">
+               ${tr.penaltiesTriggered.map((p) => `<div style="font-size:11.8px;color:var(--crash);background:var(--crash-soft);padding:5px 9px;border-radius:6px;"><strong>🚨 触发硬扣分项：</strong>${escapeHtml(p)}</div>`).join('')}
+             </div>`
+          : ''
+      }
+
+      <div class="taste-axes-grid">
+        ${axesMeta
+          .map((ax) => {
+            const val = Number(tr.scores?.[ax.id] ?? 5);
+            const pct = Math.max(8, Math.min(100, val * 10));
+            const barCls = val < 5.2 ? 'low' : val < 6.8 ? 'mid' : '';
+            return `
+            <div class="taste-axis-row">
+              <div class="taste-axis-top">
+                <span>${escapeHtml(ax.name)} <span class="muted">(${Math.round((ax.weight || 0) * 100)}%)</span></span>
+                <span class="mono">${val.toFixed(1)} / 10</span>
+              </div>
+              <div class="taste-bar-track"><div class="taste-bar-fill ${barCls}" style="width:${pct}%"></div></div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+
+      ${
+        tr.killerBaseline
+          ? `<div class="taste-killer-box">
+               <strong>⚔️ Reviewer #2 必问极简对手基线 (Killer Trivial Baseline)：</strong>${escapeHtml(tr.killerBaseline)}
+             </div>`
+          : ''
+      }
+
+      ${
+        tr.harshCritiques?.length
+          ? `<div>
+               <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🔥 对抗式挑刺与边界压力测试 (3 Sharp Attacks)：</div>
+               <div class="taste-critiques-grid">
+                 ${tr.harshCritiques
+                   .map(
+                     (c) => `
+                   <div class="taste-critique-card">
+                     <span class="mono-tag">${escapeHtml(c.type || '审稿质询')}</span>
+                     <h5>${escapeHtml(c.title || '')}</h5>
+                     <div class="muted">${escapeHtml(c.detail || '')}</div>
+                   </div>`,
+                   )
+                   .join('')}
+               </div>
+             </div>`
+          : ''
+      }
+
+      ${
+        tr.iterationPrescription
+          ? `<div class="taste-prescription-box">
+               <div style="font-weight:800;margin-bottom:3px;">✂️ 减法优先迭代处方 (Rule of Non-Bloat)：${escapeHtml(tr.iterationPrescription.nextTitle || '')}</div>
+               <div style="color:var(--crash);font-size:11.8px;margin-bottom:4px;"><strong>🚫 反臃肿红线：</strong>${escapeHtml(tr.iterationPrescription.whatToDeleteOrAvoid || '')}</div>
+               <ul style="margin:3px 0 0;padding-left:18px;">
+                 ${(tr.iterationPrescription.coreChanges || []).map((ch) => `<li>${escapeHtml(ch)}</li>`).join('')}
+               </ul>
+               <div class="taste-iter-bar">
+                 <input type="text" class="taste-guidance-input" data-guidance-for="${escapeHtml(idea.id)}" placeholder="可选：输入你的定向打磨意见（如：强化单张 A100 80GB 14B BF16 消融）..." />
+                 <button class="btn btn-idea btn-sm" onclick="window.__iterateIdeaWithSubAgent(${escapeHtml(JSON.stringify(idea.id))}, this)">🎩 让子Agent按意见迭代下一版 (v_next)</button>
+                 <button class="btn btn-secondary btn-sm" onclick="window.__reReviewIdeaTaste(${escapeHtml(JSON.stringify(idea.id))}, this)">🔄 重新审稿打分</button>
+                 ${
+                   idea.isCustomPersisted
+                     ? `<button class="btn btn-ghost btn-sm" onclick="window.__deleteCustomIdea(${escapeHtml(JSON.stringify(idea.id))})">🗑️ 删除此动态版本</button>`
+                     : ''
+                 }
+               </div>
+             </div>`
+          : ''
+      }
+    </div>`
+    : '';
 
   box.innerHTML = `
     <div class="idea-detail-head">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <span class="pill ${pillCls}">${escapeHtml(idea.version)} · ${escapeHtml(idea.statusLabel)}</span>
+          ${tr ? renderTasteBadgeHtml(tr.overallScore, tr.verdict) : ''}
           <span class="mono-tag">${escapeHtml(idea.targetVenue)}</span>
           <span class="mono-tag">${escapeHtml(idea.createdAt)}</span>
         </div>
@@ -1720,6 +1864,8 @@ function renderSelectedIdeaDetail() {
       <div style="margin-top:6px;font-size:12px;"><strong>硬件实验床适配：</strong>${escapeHtml(idea.hardwareFit || '—')}</div>
       ${idea.codeAnchor ? `<div class="muted mono" style="font-size:11.5px;margin-top:3px;">关联代码实现: ${escapeHtml(idea.codeAnchor)}</div>` : ''}
     </div>
+
+    ${tastePanelHtml}
 
     <div class="why-updated-box">
       <h4>🔄 为什么从「${escapeHtml(idea.whyUpdated?.fromVersion || '上一阶段')}」更新演进到本版 Idea？</h4>
@@ -1917,7 +2063,10 @@ function renderRunIdeasTab() {
       <div class="idea-node-card status-${escapeHtml(st.status)} ${act}" data-run-idea-iter="${st.iteration}">
         <div class="idea-node-top">
           <span class="pill ${pillCls}">${escapeHtml(st.version)} · ${escapeHtml(statusText)}</span>
-          ${st.autoRepaired ? '<span class="pill pill-info">🛠️ 自愈修复</span>' : ''}
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+            ${st.tasteAssessment ? renderTasteBadgeHtml(st.tasteAssessment.overallScore, st.tasteAssessment.verdict) : ''}
+            ${st.autoRepaired ? '<span class="pill pill-info">🛠️ 自愈修复</span>' : ''}
+          </div>
         </div>
         <div class="idea-node-title">${escapeHtml(st.title)}</div>
         <div class="idea-node-sub mono">${escapeHtml(st.metricName)}: ${escapeHtml(st.deltaText)}</div>
@@ -1963,6 +2112,7 @@ function renderSelectedRunIdeaStep() {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <span class="pill ${statusPillClass(st.ratchetDecision)}">${escapeHtml(st.version)} · ${escapeHtml(st.ratchetDecision)}</span>
+          ${st.tasteAssessment ? renderTasteBadgeHtml(st.tasteAssessment.overallScore, st.tasteAssessment.verdict) : ''}
           <span class="mono-tag">${escapeHtml(st.metricName)}: ${escapeHtml(st.deltaText)}</span>
           ${st.gitCommitSha ? `<span class="mono-tag">git: ${escapeHtml(st.gitCommitSha.slice(0, 7))}</span>` : ''}
         </div>
@@ -1984,6 +2134,11 @@ function renderSelectedRunIdeaStep() {
       ${
         st.whyUpdated?.bottlenecks?.length
           ? `<ul style="margin:5px 0;padding-left:18px;font-size:12px;">${st.whyUpdated.bottlenecks.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+          : ''
+      }
+      ${
+        st.tasteAssessment?.advice
+          ? `<div style="margin-top:6px;color:#4338ca;"><strong>🎩 科研品味审稿官 (${st.tasteAssessment.overallScore}/10 · ${escapeHtml(st.tasteAssessment.verdict)})：</strong>${escapeHtml(st.tasteAssessment.advice)}</div>`
           : ''
       }
       ${
@@ -2036,7 +2191,171 @@ function bindIdeaCenterEvents() {
   const closePaper = () => $('paperDetailModal').classList.add('hidden');
   $('btnClosePaperModal').addEventListener('click', closePaper);
   $('paperBackdrop').addEventListener('click', closePaper);
+
+  // Research Taste Skill Modal
+  const closeSkill = () => $('tasteSkillModal').classList.add('hidden');
+  $('btnOpenTasteSkill').addEventListener('click', openTasteSkillModal);
+  $('btnCloseTasteSkill').addEventListener('click', closeSkill);
+  $('tasteSkillBackdrop').addEventListener('click', closeSkill);
+
+  // Custom Idea Submission Modal
+  const closeCustomIdea = () => $('customIdeaModal').classList.add('hidden');
+  $('btnOpenCustomIdea').addEventListener('click', () => $('customIdeaModal').classList.remove('hidden'));
+  $('btnCloseCustomIdea').addEventListener('click', closeCustomIdea);
+  $('btnCancelCustomIdea').addEventListener('click', closeCustomIdea);
+  $('customIdeaBackdrop').addEventListener('click', closeCustomIdea);
+
+  $('customIdeaTrack').addEventListener('change', () => {
+    const trk = $('customIdeaTrack').value;
+    $('customIdeaVenue').value = trk === 'edge-cloud' ? 'IEEE ICDCS 2027' : 'ICML 2027';
+  });
+
+  $('customIdeaForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const payload = {
+        track: $('customIdeaTrack').value,
+        version: $('customIdeaVersion').value.trim() || 'v3.2-Custom',
+        targetVenue: $('customIdeaVenue').value.trim() || 'ICML 2027',
+        title: $('customIdeaTitle').value.trim(),
+        oneLiner: $('customIdeaOneLiner').value.trim(),
+        coreMechanism: $('customIdeaMechanism').value.trim(),
+        hardwareFit: $('customIdeaHardware').value.trim(),
+      };
+      const res = await api('/api/ideas/custom', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      closeCustomIdea();
+      $('customIdeaTitle').value = '';
+      $('customIdeaOneLiner').value = '';
+      $('customIdeaMechanism').value = '';
+      appState.ideaTrackFilter = 'ALL';
+      document.querySelectorAll('[data-idea-track]').forEach((b) => b.classList.toggle('active', b.dataset.ideaTrack === 'ALL'));
+      await openIdeaCenter(res.idea.id);
+    } catch (err) {
+      alert(`提交失败: ${err.message}`);
+    }
+  });
 }
+
+async function openTasteSkillModal() {
+  $('tasteSkillModal').classList.remove('hidden');
+  try {
+    if (!appState.tasteSkillSpec) {
+      appState.tasteSkillSpec = await api('/api/taste/skill');
+    }
+    const spec = appState.tasteSkillSpec;
+    const canonsHtml = (spec.canons || [])
+      .map(
+        (c) => `
+      <div class="paper-insp-col" style="border-top:3px solid #4f46e5;">
+        <h5>📜 ${escapeHtml(c.title)}</h5>
+        <div class="muted" style="font-size:11px;margin-bottom:4px;">${escapeHtml(c.org)}</div>
+        <div>${escapeHtml(c.principle)}</div>
+      </div>`,
+      )
+      .join('');
+
+    const axesRows = (spec.axes || [])
+      .map(
+        (a) => `
+      <tr>
+        <td><strong>${escapeHtml(a.name)}</strong><br/><span class="muted" style="font-size:11px;">${escapeHtml(a.en)}</span></td>
+        <td class="mono">${Math.round(a.weight * 100)}%</td>
+        <td>${escapeHtml(a.desc)}</td>
+      </tr>`,
+      )
+      .join('');
+
+    $('tasteSkillBody').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div>
+          <span class="pill pill-keep">Skill 已加载: ${escapeHtml(spec.name)}</span>
+          <span class="mono-tag">${escapeHtml(spec.skillPath || '')}</span>
+        </div>
+      </div>
+      <div class="form-divider">一、 科研品味四大经典法典 (Foundational Taste Canons)</div>
+      <div class="literature-grid">${canonsHtml}</div>
+
+      <div class="form-divider">二、 6 维反通胀校准评分量表 (5.0 = 顶会拒稿中位数 · 8.4+ = Spotlight)</div>
+      <div class="tsv-wrap">
+        <table class="tsv-table">
+          <thead><tr><th>维度</th><th>权重</th><th>高品味评判标准</th></tr></thead>
+          <tbody>${axesRows}</tbody>
+        </table>
+      </div>
+
+      <div class="form-divider">三、 SKILL.md 原始审稿协议文件</div>
+      <pre class="code-box" style="max-height:240px;">${escapeHtml(spec.markdown || '')}</pre>
+    `;
+  } catch (err) {
+    $('tasteSkillBody').innerHTML = `<div class="empty-hint">加载 Skill 失败: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+window.__iterateIdeaWithSubAgent = async (ideaId, btnEl) => {
+  const input = document.querySelector(`[data-guidance-for="${CSS.escape(ideaId)}"]`);
+  const userGuidance = input ? input.value.trim() : '';
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '🎩 子智能体审稿提纯中...';
+  }
+  try {
+    const res = await api(`/api/ideas/${encodeURIComponent(ideaId)}/iterate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        userGuidance,
+        track: appState.ideaTrackFilter,
+      }),
+    });
+    await openIdeaCenter(res.nextIdea.id);
+  } catch (err) {
+    alert(`子智能体迭代失败: ${err.message}`);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
+};
+
+window.__reReviewIdeaTaste = async (ideaId, btnEl) => {
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '审稿中...';
+  }
+  try {
+    const res = await api(`/api/ideas/${encodeURIComponent(ideaId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ forceRecompute: false }),
+    });
+    const node = (appState.ideaCatalog?.timeline || []).find((n) => n.id === ideaId);
+    if (node) {
+      node.tasteReview = res.review;
+      renderIdeaCenter();
+    }
+  } catch (err) {
+    alert(`重新打分失败: ${err.message}`);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
+};
+
+window.__deleteCustomIdea = async (ideaId) => {
+  if (!confirm('确定删除这个动态迭代/自定义的 Idea 节点吗？')) return;
+  try {
+    await api(`/api/ideas/custom/${encodeURIComponent(ideaId)}`, { method: 'DELETE' });
+    await openIdeaCenter('idea-v3.1-icml-spotlight');
+  } catch (err) {
+    alert(`删除失败: ${err.message}`);
+  }
+};
 
 init().catch((err) => console.error('Dashboard init failed:', err));
 

@@ -74,7 +74,8 @@ async function runTests() {
 
     const rosterRes = await fetch(`${baseUrl}/api/agents/roster`);
     const { roster } = await rosterRes.json();
-    assert.equal(roster.length, 6, 'Should expose 1 lead + 5 sub-agents roster');
+    assert.equal(roster.length, 7, 'Should expose 1 lead + 6 sub-agents roster (including sub-taste-arbiter)');
+    assert.ok(roster.some((a) => a.id === 'sub-taste-arbiter'), 'Roster must include sub-taste-arbiter');
 
     // 3. Run full 6-iteration ML closed loop
     console.log('3. Executing full 6-iteration ML closed-loop AutoResearch...');
@@ -141,18 +142,21 @@ async function runTests() {
     assert.ok(gitShow.patch.length > 20, 'git show on archived failed ref should return full diff');
     console.log(`   ML Git Ratchet verified: ${mlGit.commits.length} champion commits + ${mlGit.failedRefs.length} archived failed refs (0 crashes, clean working tree)`);
 
-    // Verify Multi-Agent coordination, parallel dispatch, Critic pre-flight warnings & Message Bus
+    // Verify Multi-Agent coordination, parallel dispatch, Critic pre-flight warnings, Taste Arbiter & Message Bus
     const mlAgentsRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/agents`);
     const mlAgents = await mlAgentsRes.json();
-    assert.equal(mlAgents.multiAgent.agents.length, 6, 'Run should track all 6 coordinated agents');
+    assert.equal(mlAgents.multiAgent.agents.length, 7, 'Run should track all 7 coordinated agents');
     const critic = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-critic');
+    const tasteArbiter = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-taste-arbiter');
     const researcher = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-researcher');
     const diagnostician = mlAgents.multiAgent.agents.find((a) => a.id === 'sub-diagnostician');
     assert.equal(researcher.calls, 6, 'Sub-researcher must be dispatched 6 times');
     assert.equal(diagnostician.calls, 6, 'Sub-diagnostician must be dispatched 6 times in parallel');
+    assert.equal(tasteArbiter.calls, 6, 'Sub-taste-arbiter must score every iteration proposal in parallel');
     assert.ok(critic.calls >= 7, 'Sub-critic must re-verify after pre-flight repair');
     assert.ok(critic.warnings >= 2, `Sub-critic should flag >=2 pre-flight risks (Iter 3 & 5), got ${critic.warnings}`);
-    assert.ok(mlAgents.messages.length >= 60, `Agent Message Bus should record full lead<->subagent traffic, got ${mlAgents.messages.length}`);
+    assert.ok(mlAgents.messages.length >= 70, `Agent Message Bus should record full lead<->subagent traffic, got ${mlAgents.messages.length}`);
+    assert.ok(typeof iter3.artifacts.critique.tasteAssessment?.overallScore === 'number', 'Critique artifact must embed sub-taste-arbiter assessment');
 
     // Verify per-agent log filter
     const criticLogsRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/logs?agentId=sub-critic`);
@@ -322,18 +326,69 @@ async function runTests() {
       assert.ok(d.facts.keep >= 5, 'Track A must keep >= 5 improvements');
     }
 
-    console.log('9. Verifying Idea Evolution, Literature Provenance (Venue / Big-Tech / Top-Univ / Lab) & DOM IDs...');
+    console.log('9. Verifying Research Taste Skill, Sub-Agent Idea Scoring & Iteration, Literature Provenance & DOM IDs...');
+    const skillSpec = await (await fetch(`${baseUrl}/api/taste/skill`)).json();
+    assert.equal(skillSpec.installed, true, 'research-taste-critic SKILL.md must be installed and readable');
+    assert.equal(skillSpec.axes.length, 6, 'Taste rubric must expose 6 calibrated axes');
+    assert.equal(skillSpec.canons.length, 4, 'Taste skill must expose 4 foundational canons');
+
     const ideasRes = await (await fetch(`${baseUrl}/api/ideas`)).json();
     assert.ok(ideasRes.currentIdeas.length >= 4, 'Should expose >=4 current active ideas');
-    assert.ok(ideasRes.historicalIdeas.length >= 4, 'Should expose >=4 historical / pivoted ideas (v1.0..v2.1)');
+    assert.ok(ideasRes.historicalIdeas.length >= 6, 'Should expose >=6 historical / pivoted ideas (v1.0..v3.0-A/B)');
     for (const node of ideasRes.timeline) {
       assert.ok(node.whyUpdated && node.whyUpdated.triggerTitle, `Idea ${node.id} must explain whyUpdated`);
+      assert.ok(node.tasteReview && typeof node.tasteReview.overallScore === 'number', `Idea ${node.id} must carry calibrated tasteReview`);
+      assert.ok(node.tasteReview.killerBaseline, `Idea ${node.id} must define killerBaseline`);
+      assert.ok(Array.isArray(node.tasteReview.harshCritiques) && node.tasteReview.harshCritiques.length === 3, `Idea ${node.id} must have 3 Reviewer #2 critiques`);
       assert.ok(Array.isArray(node.sourcePapers) && node.sourcePapers.length >= 3, `Idea ${node.id} must link >=3 source papers`);
       for (const sp of node.sourcePapers) {
         assert.ok(sp.venue && sp.venue.badge, `Paper ${sp.key || sp.title} must carry venue badge`);
         assert.ok(Array.isArray(sp.institutions) && sp.institutions.length >= 1, `Paper ${sp.key || sp.title} must carry institution tags`);
       }
     }
+    const v10 = ideasRes.timeline.find((x) => x.id === 'idea-v1.0-pretrain-wam');
+    const v30a = ideasRes.timeline.find((x) => x.id === 'idea-v3.0-icml-active');
+    const v31a = ideasRes.timeline.find((x) => x.id === 'idea-v3.1-icml-spotlight');
+    const v31b = ideasRes.timeline.find((x) => x.id === 'idea-v3.1-icdcs-spotlight');
+    assert.ok(v10.tasteReview.overallScore < 5.0, 'v1.0 brute-force pretraining must be scored <5.0 Reject under 1-GPU budget');
+    assert.ok(v31a.tasteReview.overallScore >= 8.4 && v31a.tasteReview.overallScore > v30a.tasteReview.overallScore + 1.0, 'v3.1-A must reach Spotlight (>=8.4) after subagent iteration');
+    assert.ok(v31b.tasteReview.overallScore >= 8.4, 'v3.1-B must reach Spotlight (>=8.4) after subagent iteration');
+    assert.ok(/A100/.test(v31a.hardwareFit) && /A100/.test(v31b.hardwareFit), 'Flagship v3.1 ideas must align with 1x A100 80GB node106 hardware quota');
+
+    // Exercise custom Idea submission -> subagent scoring -> subagent iteration -> cleanup DELETE
+    const customCreateRes = await fetch(`${baseUrl}/api/ideas/custom`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        track: 'wam-icml',
+        version: 'v0.9-Test',
+        targetVenue: 'ICML 2027',
+        title: '测试提案：外挂旁路小网络与串联 3 模块测试遮挡失忆',
+        oneLiner: '冻结底座，但外挂旁路 MLP 评估网串联 3 个补丁模块解决遮挡失忆',
+        coreMechanism: '外挂小网络 + 旁路 MLP 评估网串联 3 个独立子模块',
+        hardwareFit: '1 × NVIDIA A100 (80GB @ node106)',
+      }),
+    });
+    assert.equal(customCreateRes.status, 201);
+    const customCreated = await customCreateRes.json();
+    const customId = customCreated.idea.id;
+    assert.ok(typeof customCreated.idea.tasteReview.overallScore === 'number', 'Custom idea must be immediately scored by sub-taste-arbiter');
+
+    const iterRes = await fetch(`${baseUrl}/api/ideas/${encodeURIComponent(customId)}/iterate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userGuidance: '砍掉全部外挂小网络，改为原位闭式 O(1) 减法折叠并加入极简 EMA 基线消融' }),
+    });
+    assert.equal(iterRes.status, 201);
+    const iterated = await iterRes.json();
+    assert.ok(
+      iterated.nextIdea.tasteReview.overallScore > customCreated.idea.tasteReview.overallScore,
+      `Sub-agent iteration must improve taste score (${customCreated.idea.tasteReview.overallScore} -> ${iterated.nextIdea.tasteReview.overallScore})`,
+    );
+    // Clean up persisted test custom & iterated ideas
+    assert.equal((await fetch(`${baseUrl}/api/ideas/custom/${encodeURIComponent(iterated.nextIdea.id)}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/ideas/custom/${encodeURIComponent(customId)}`, { method: 'DELETE' })).status, 200);
+
     const v11 = await (await fetch(`${baseUrl}/api/ideas/idea-v1.1-addon-stacking`)).json();
     assert.equal(v11.idea.nextPivot.toVersion, 'v2.0', 'Historical v1.1 must explain pivot to v2.0 state folding');
 
