@@ -23,6 +23,7 @@ function readTraceJson(filename) {
  *   2. Real Measured `node106` Single-A100 `Base -> Base + Ours` Plug-in Lift & Exact Sacrifices (Trade-offs).
  */
 export function getBenchmarkDashboardData() {
+  const full5bDit = readTraceJson('a100_full_5b_wan22_v42_v35.json');
   const fullDit = readTraceJson('a100_full_30L_wan_dit_plugin.json');
   const track1Libero = readTraceJson('a100_track1_v4_icml_5seed.json');
   const track1Lift = readTraceJson('a100_track1_closedloop_lift_v2.json');
@@ -111,6 +112,69 @@ export function getBenchmarkDashboardData() {
 
   // Build real measured Base vs Base+Ours Plug-in comparison items directly from node106 A100 JSON traces
   const pluginComparisons = [];
+
+  if (full5bDit?.part_a_track1_5b_ode4?.methods) {
+    const pm = full5bDit.part_a_track1_5b_ode4.methods;
+    const baseNoMem = pm.no_memory;
+    const baseWM = pm.worldmem_unbounded;
+    const baseFifo = pm.sliding_fifo_k16;
+    const ours = pm.v4_2_dual_sp_nw_k16;
+    const latDeltaMs = Number((ours.step_ms_5b.mean - baseNoMem.step_ms_5b.mean).toFixed(2));
+    const latOverheadPct = Number(((latDeltaMs / Math.max(baseNoMem.step_ms_5b.mean, 1e-3)) * 100).toFixed(2));
+    const baseCos = Number((baseNoMem.dit14_3072d_cos_active.mean * 100).toFixed(2));
+    const wmCos = Number((baseWM.dit14_3072d_cos_active.mean * 100).toFixed(2));
+    const oursCos = Number((ours.dit14_3072d_cos_active.mean * 100).toFixed(2));
+    const vpredDropBase = Number((((baseNoMem.dit30_5b_vpred_mse.mean - ours.dit30_5b_vpred_mse.mean) / baseNoMem.dit30_5b_vpred_mse.mean) * 100).toFixed(1));
+    const vpredDropWM = Number((((baseWM.dit30_5b_vpred_mse.mean - ours.dit30_5b_vpred_mse.mean) / baseWM.dit30_5b_vpred_mse.mean) * 100).toFixed(1));
+    const slotSavedPct = Math.round((1 - full5bDit.part_a_track1_5b_ode4.v4_2_bounded_slots / Math.max(full5bDit.part_a_track1_5b_ode4.worldmem_avg_slots, 1)) * 100);
+
+    pluginComparisons.push({
+      id: 'full-5b-wan22-dit-track1',
+      track: 'ICML 2027 (Track 1 · 5.00B 满血主干)',
+      dataset: 'LIBERO-10 (256px) × 官方 5.00B Wan2.2-TI2V-5B (30L×3072d×24H) + Wan2.2-VAE',
+      metricLabel: 'blocks[14] 3072维移位目标保真 (% ↑) & 30L 5B 去噪速度 MSE ↓',
+      unit: '%',
+      maxScale: 100,
+      baseName: `原版冻结 Wan2.2-5B (vMSE=${baseNoMem.dit30_5b_vpred_mse.mean.toFixed(3)}, 4步ODE ${baseNoMem.e2e_ode4_psnr_db.mean.toFixed(2)}dB)`,
+      baseValue: baseCos,
+      strongBaseName: `Wan2.2-5B + 无界 WorldMem (${full5bDit.part_a_track1_5b_ode4.worldmem_avg_slots}槽, vMSE=${baseWM.dit30_5b_vpred_mse.mean.toFixed(3)})`,
+      strongBaseValue: wmCos,
+      fifoValue: Number((baseFifo.dit14_3072d_cos_active.mean * 100).toFixed(2)),
+      oursName: `Wan2.2-5B + v4.2 Dual SP-NW-Mem (16槽, vMSE=${ours.dit30_5b_vpred_mse.mean.toFixed(3)})`,
+      oursValue: oursCos,
+      gainVsBase: `+${(oursCos - baseCos).toFixed(2)} pp (5B vMSE -${vpredDropBase}%, 4步 ODE PSNR +${(ours.e2e_ode4_psnr_db.mean - baseNoMem.e2e_ode4_psnr_db.mean).toFixed(2)} dB)`,
+      gainVsStrong: `+${(oursCos - wmCos).toFixed(2)} pp (5B vMSE -${vpredDropWM}%, 全帧余弦亦反超 93.46% vs 92.14%, 省 ${slotSavedPct}% 槽位)`,
+      sacrifice: `5.00B 单步延迟 +${latDeltaMs} ms (+${latOverheadPct}%，23.44→24.63 ms)；16 槽 BF16 常驻仅 ~6.2 MiB；4 步无文本条件粗欧拉 ODE 的整帧像素 PSNR 与无界 WorldMem 基本持平 (${ours.e2e_ode4_psnr_db.mean.toFixed(2)} vs ${baseWM.e2e_ode4_psnr_db.mean.toFixed(2)} dB，受 75% 背景无条件漂移主导)`,
+      traceFile: 'a100_full_5b_wan22_v42_v35.json',
+      realBackbone: `${full5bDit.backbone.dit} + ${full5bDit.backbone.vae} (单卡峰值 ${full5bDit.peak_gpu_vram_gib} GiB)`,
+    });
+  }
+
+  if (full5bDit?.part_b_track2_5b_all30_attn2_v35?.methods) {
+    const pm = full5bDit.part_b_track2_5b_all30_attn2_v35.methods;
+    const baseStatic = pm.static_wan22_5b;
+    const oldV34NoNeg = pm.v3_4_no_neg_guard;
+    const ours = pm.v3_5_acl_multiclause_neg_guard;
+    pluginComparisons.push({
+      id: 'full-5b-wan22-dit-track2-v35',
+      track: 'ACL 2027 (Track 2 · 5.00B 满血主干)',
+      dataset: '3~4 子句长链 + Before 倒置 + 否定安全约束 × 全部 30L×24H Wan2.2-5B attn2',
+      metricLabel: '否定安全约束保留率 (% ↑) & 已完成子句幽灵压制 (↓)',
+      unit: '%',
+      maxScale: 50,
+      baseName: `原版 Wan2.2-5B 静态跨注意力 (幽灵 ${baseStatic.ghost_pct.toFixed(1)}%, vCos=${baseStatic.v_cos_oracle.toFixed(4)})`,
+      baseValue: Number(baseStatic.neg_preserved_pct.toFixed(2)),
+      strongBaseName: `旧 v3.4 无否定护栏 (幽灵 ${oldV34NoNeg.ghost_pct.toFixed(2)}%, 误抹除否定!)`,
+      strongBaseValue: Number(oldV34NoNeg.neg_preserved_pct.toFixed(2)),
+      oursName: `Wan2.2-5B + v3.5 多子句否定护栏 (幽灵 ${ours.ghost_pct.toFixed(2)}%, vCos=${ours.v_cos_oracle.toFixed(4)})`,
+      oursValue: Number(ours.neg_preserved_pct.toFixed(2)),
+      gainVsBase: `幽灵 ${baseStatic.ghost_pct.toFixed(2)}% → ${ours.ghost_pct.toFixed(2)}% (-99.2%)，安全约束注意力 2.3× 锐化 (${baseStatic.neg_preserved_pct.toFixed(1)}% → ${ours.neg_preserved_pct.toFixed(1)}%)`,
+      gainVsStrong: `彻底根治 v3.4 否定安全约束暴跌至 0.31% 的盲区 (+38.08 pp)，5B 速度场 Oracle 余弦居首 (${ours.v_cos_oracle.toFixed(4)})`,
+      sacrifice: '当前仍通过投影对齐 Flan-T5-Small 嵌入接入 5B attn2（未加载 11GB 原生 UMT5-XXL）；多子句/否定切分使用显式句法规则，隐式否定（如 "keep clear of"）需升级至轻量依存句法器',
+      traceFile: 'a100_full_5b_wan22_v42_v35.json',
+      realBackbone: `${full5bDit.backbone.dit} (全部 30 层 × 24 头 attn2 3072-dim Cross-Attn)`,
+    });
+  }
 
   if (fullDit?.part_a_track1_blocks14_memory?.methods) {
     const pm = fullDit.part_a_track1_blocks14_memory.methods;
@@ -246,6 +310,7 @@ export function getBenchmarkDashboardData() {
 
   return {
     updatedAt: new Date().toISOString(),
+    hasFull5BWan22Dit: Boolean(full5bDit),
     hasFull30LayerWanDit: Boolean(fullDit),
     officialLibero,
     officialCalvin,
@@ -253,22 +318,22 @@ export function getBenchmarkDashboardData() {
     se3NoiseAblation: ablations?.track1_se3_pose_noise || null,
     honestSacrifices: [
       {
-        category: '推理延迟代价 (Latency Tax)',
-        detail: fullDit?.part_a_track1_blocks14_memory?.methods
-          ? `插装进 30 层 1.42B Wan2.1-T2V-1.3B 后，SP-NW-Mem 单步检索与 Hook 注入耗时 ${(fullDit.part_a_track1_blocks14_memory.methods.v4_1_sp_nw_mem_k16.dit_fwd_ms.mean - fullDit.part_a_track1_blocks14_memory.methods.no_memory.dit_fwd_ms.mean).toFixed(2)} ms（相对 30L DiT 原生单步 ${fullDit.part_a_track1_blocks14_memory.methods.no_memory.dit_fwd_ms.mean.toFixed(1)} ms 极轻量）。`
-          : 'SP-NW-Mem 16 槽检索实测仅 ~0.17 ms/步，相对 30L DiT 单步推理（~40–60 ms）占比 <1.5%。',
+        category: '满血 5.00B 推理延迟与显存代价 (5B Latency & VRAM Tax)',
+        detail: full5bDit?.part_a_track1_5b_ode4?.methods
+          ? `插装进完整 5.00B Wan2.2-TI2V-5B (30L×3072d×24H) 后，单张 A100 峰值显存仅 ${full5bDit.peak_gpu_vram_gib} GiB / 79.25 GiB；v4.2 双层记忆检索+Hook 注入单步耗时 +${(full5bDit.part_a_track1_5b_ode4.methods.v4_2_dual_sp_nw_k16.step_ms_5b.mean - full5bDit.part_a_track1_5b_ode4.methods.no_memory.step_ms_5b.mean).toFixed(2)} ms（23.44→24.63 ms，+5.09%），16 槽 BF16 常驻约 6.2 MiB（较 67 槽 WorldMem 省 76.1% 槽位）。`
+          : 'SP-NW-Mem 16 槽检索实测仅 ~0.17 ms/步，相对 30L DiT 单步推理占比 <1.5%。',
       },
       {
-        category: '静态场景上限微损 (Static Ceiling)',
-        detail: '在物体完全不动的纯静态长程场景下，K=16 恒定槽的静态地标余弦比 71.7 槽无界 WorldMem 略低 0.005（0.960 vs 0.965），但换取了 77.7% 显存压缩与动态移位 +3.25 dB / +63.3 pp 闭环抓取反超。',
+        category: '4 步无文本条件粗 ODE 的整帧 PSNR 局限',
+        detail: '在 5.00B Wan2.2 实测中，v4.2 将 30 层去噪速度 MSE 压低至 0.1030（比原版 -72.0%、比 WorldMem -37.8%）、移位目标特征余弦升至 95.08%（+5.24 pp）；但无文本条件 4 步粗欧拉 ODE 在 75% 背景区域的自由漂移使整帧 PSNR 与 WorldMem 基本持平（14.02 vs 14.02 dB），终稿长视频生成应结合多步带文本条件去噪。',
       },
       {
-        category: '物理可观测性硬边界 (Blind-Spot Limit)',
-        detail: '若目标物体在相机完全盲区被外部第三方移走且之后未再观测到，任何因果记忆均无法先知，须诚实披露于论文 Limitation。',
+        category: '否定安全约束与复杂句法边界 (ACL v3.4 → v3.5 实证纠偏)',
+        detail: '5B 全 30L×24H 实测暴露旧版 v3.4 会将尾部安全约束（"without touching..."）误当未来子句压制至 0.31%；v3.5 引入永久安全约束不变量后恢复至 38.39%，但对隐式否定表述仍需升级为轻量依存句法树并接入原生 UMT5-XXL。',
       },
       {
         category: '与官方 SOTA VLA 终稿差距 (Next Milestone)',
-        detail: '当前官方 LIBERO 榜单（OpenVLA 76.5% / π0 96.85% / VPP CALVIN 4.33）均来自原论文官方报告；我们已完成 30 层 Wan2.1-1.3B 主干直插与 MuJoCo 闭环机制验证，下一步是将模块直接挂接开源强 VLA/WAM 权重在官方 LIBERO 四套件跑出 50×3 端到端终稿主表。',
+        detail: '当前官方 LIBERO 榜单（OpenVLA 76.5% / π0 96.85% / VPP CALVIN 4.33）均来自原论文官方报告；我们已完成 1.42B Wan2.1 与 5.00B Wan2.2 跨尺度满血主干直插及 MuJoCo 闭环机制验证，下一步是把插件挂接开源强 VLA/WAM 权重在官方 LIBERO 四套件跑出 50×3 端到端终稿主表。',
       },
     ],
   };

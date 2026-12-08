@@ -1,0 +1,204 @@
+{
+  "benchmark": "Full_5B_Wan2_2_TI2V_5B_v4_2_and_v3_5_Plugin_A100",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "full-5B-wan22-ti2v-v42-v35",
+      "pid": 2818493,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T17:26:53Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "temp_second_gpu_active": false,
+  "runtime_sec": 68.17,
+  "peak_gpu_vram_gib": 11.347,
+  "backbone": {
+    "dit": "Official Alibaba Wan2.2-TI2V-5B (5.000B, 30L x 3072d x 24H, BF16)",
+    "vae": "Official Alibaba Wan2.2-VAE (704.7M, 4x16x16, z_dim=48, BF16)"
+  },
+  "part_a_track1_5b_ode4": {
+    "resolution": "256x256 native Wan2.2-VAE (4x16x16, z_dim=48)",
+    "ode_steps": 4,
+    "worldmem_avg_slots": 67.0,
+    "v4_2_bounded_slots": 16.0,
+    "methods": {
+      "no_memory": {
+        "e2e_ode4_psnr_db": {
+          "mean": 11.3263,
+          "std": 0.6494
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.368,
+          "std": 0.0341
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.7513,
+          "std": 0.0238
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.8126,
+          "std": 0.0163
+        },
+        "step_ms_5b": {
+          "mean": 23.4358,
+          "std": 0.2222
+        }
+      },
+      "pose_voxel_ema": {
+        "e2e_ode4_psnr_db": {
+          "mean": 10.7789,
+          "std": 0.3947
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.7941,
+          "std": 0.0296
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "step_ms_5b": {
+          "mean": 23.6975,
+          "std": 0.1277
+        }
+      },
+      "v3_1_old_ridge_rls": {
+        "e2e_ode4_psnr_db": {
+          "mean": 12.7327,
+          "std": 0.823
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.1908,
+          "std": 0.0461
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.8875,
+          "std": 0.0237
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.8893,
+          "std": 0.0207
+        },
+        "step_ms_5b": {
+          "mean": 24.0509,
+          "std": 0.1878
+        }
+      },
+      "sliding_fifo_k16": {
+        "e2e_ode4_psnr_db": {
+          "mean": 13.9841,
+          "std": 1.1624
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.1309,
+          "std": 0.0392
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.9328,
+          "std": 0.0251
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.9335,
+          "std": 0.0103
+        },
+        "step_ms_5b": {
+          "mean": 24.4698,
+          "std": 1.365
+        }
+      },
+      "worldmem_unbounded": {
+        "e2e_ode4_psnr_db": {
+          "mean": 14.0177,
+          "std": 1.1918
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.1656,
+          "std": 0.0559
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.8984,
+          "std": 0.0352
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.9214,
+          "std": 0.0188
+        },
+        "step_ms_5b": {
+          "mean": 24.2679,
+          "std": 0.1158
+        }
+      },
+      "v4_2_dual_sp_nw_k16": {
+        "e2e_ode4_psnr_db": {
+          "mean": 14.0234,
+          "std": 1.1127
+        },
+        "dit30_5b_vpred_mse": {
+          "mean": 0.103,
+          "std": 0.0129
+        },
+        "dit14_3072d_cos_active": {
+          "mean": 0.9508,
+          "std": 0.0196
+        },
+        "dit14_3072d_cos_all": {
+          "mean": 0.9346,
+          "std": 0.0071
+        },
+        "step_ms_5b": {
+          "mean": 24.6296,
+          "std": 0.1151
+        }
+      }
+    }
+  },
+  "part_b_track2_5b_all30_attn2_v35": {
+    "hooked_layers": "ALL 30 layers x 24 heads Wan2.2-TI2V-5B blocks[0..29].attn2 (3072-dim)",
+    "cases_tested": [
+      "3clause_coref_negation",
+      "3clause_step2_coref",
+      "4clause_long_chain",
+      "before_inversion_negation"
+    ],
+    "methods": {
+      "static_wan22_5b": {
+        "ghost_pct": 32.7441,
+        "neg_preserved_pct": 16.5927,
+        "v_cos_oracle": 0.948
+      },
+      "v3_2_uniform_l2r": {
+        "ghost_pct": 12.1749,
+        "neg_preserved_pct": 32.358,
+        "v_cos_oracle": 0.9565
+      },
+      "v3_4_no_neg_guard": {
+        "ghost_pct": 0.5262,
+        "neg_preserved_pct": 0.3062,
+        "v_cos_oracle": 0.9485
+      },
+      "v3_5_acl_multiclause_neg_guard": {
+        "ghost_pct": 0.2634,
+        "neg_preserved_pct": 38.3869,
+        "v_cos_oracle": 0.9626
+      }
+    }
+  }
+}
