@@ -1,0 +1,103 @@
+{
+  "gpu_quota_guard": {
+    "physical_gpu_indices": [
+      1
+    ],
+    "physical_gpu_index": 1,
+    "cuda_visible_devices": "1",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "autoresearch-wam",
+      "pid": 2544344,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T08:39:24Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "cloud_planner_spec": {
+    "model": "16L-1536d-BF16-Video-DiT (4-step streaming chunk)",
+    "frozen_params_millions": 453.3,
+    "peak_vram_mib_at_b16": 980.73
+  },
+  "empirical_a100_batch_latency_ms": {
+    "1": 10.94,
+    "2": 15.89,
+    "4": 24.106,
+    "6": 34.163,
+    "8": 42.447,
+    "12": 65.146,
+    "16": 81.467
+  },
+  "fitted_affine_service_law": {
+    "alpha_fixed_overhead_ms": 5.746,
+    "beta_per_robot_ms": 4.774,
+    "r2_fit": 0.99797,
+    "formula": "T_svc(b) = 5.75 + 4.77 * b (ms)"
+  },
+  "synchronous_8_robot_contact_storm": {
+    "robot_cloud_slack_deadlines_ms": [
+      36.0,
+      38.0,
+      41.0,
+      44.0,
+      48.0,
+      52.0,
+      68.0,
+      74.0
+    ],
+    "v3_0_B_naive_b1_preemption": {
+      "completion_ms": [
+        10.94,
+        21.88,
+        32.82,
+        43.76,
+        54.7,
+        65.64,
+        76.58,
+        87.52
+      ],
+      "p99_completion_ms": 87.52,
+      "slo_met_count": "4/8"
+    },
+    "killer_baseline_greedy_full_batch_b8": {
+      "completion_ms": [
+        42.45,
+        42.45,
+        42.45,
+        42.45,
+        42.45,
+        42.45,
+        42.45,
+        42.45
+      ],
+      "p99_completion_ms": 42.45,
+      "slo_met_count": "5/8"
+    },
+    "v3_1_B_dfmb_affine_maximal_batch": {
+      "dispatched_batch_waves": [
+        6,
+        2
+      ],
+      "completion_ms": [
+        34.16,
+        34.16,
+        34.16,
+        34.16,
+        34.16,
+        34.16,
+        50.05,
+        50.05
+      ],
+      "p99_completion_ms": 50.05,
+      "slo_met_count": "8/8"
+    }
+  }
+}

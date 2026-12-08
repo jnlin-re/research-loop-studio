@@ -1,0 +1,59 @@
+{
+  "gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "autoresearch-wam",
+      "pid": 2544345,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T08:39:21Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "backbone": {
+    "type": "Frozen-24L-BF16-Video-DiT",
+    "hidden_dim": 1024,
+    "frozen_params_millions": 302.1,
+    "peak_vram_mib": 1204.26,
+    "export_elapsed_sec": 2.195
+  },
+  "exported_trace": {
+    "path": "/home/linjunnuo/autoresearch-wam/outputs/a100_wam_trace.json",
+    "memory_scenarios": 4,
+    "frames_per_memory_scenario": 580,
+    "contact_scenarios": 4
+  },
+  "v31a_spotlight_ablation_on_a100": {
+    "protocol": "6-DoF SE(3) sparse trajectory + dynamic object shift at t=220 + wrist occlusion at t=235..265",
+    "killer_baseline_6dof_voxel_ema": {
+      "sparse_6dof_recall": 0.9635,
+      "post_displacement_occlusion_recall": 0.0984,
+      "populated_voxels": 68
+    },
+    "v3_0_A_fixed_lambda_rls": {
+      "sparse_6dof_recall": 0.9991,
+      "post_displacement_occlusion_recall": 0.6191,
+      "per_frame_rls_ms_on_a100": 0.1357,
+      "note": "Fixed lambda=0.985 suffers ~67-frame old-position ghosting right after object shift"
+    },
+    "v3_1_A_surprise_modulated_rls": {
+      "sparse_6dof_recall": 0.9989,
+      "post_displacement_occlusion_recall": 0.7371,
+      "per_frame_rls_ms_on_a100": 0.1386,
+      "constant_state_bytes": 8900,
+      "zero_added_neural_params": true
+    }
+  }
+}
