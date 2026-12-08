@@ -161,7 +161,14 @@ def enforce_single_a100_quota(
             # Prefer NUMA-0 pair (0, 1) if both idle
             chosen_indices = [0, 1] if (0 in idle and 1 in idle) else idle[:2]
         else:
-            chosen_indices = [PINNED_SHARED_GPU_INDEX] if PINNED_SHARED_GPU_INDEX in idle else [idle[0]]
+            # STRICT PIN: never silently drift to another physical card (the previous version did, and the
+            # lock ledger still said GPU 0). If GPU 0 is not idle, fail loudly so the user can decide.
+            if PINNED_SHARED_GPU_INDEX not in idle:
+                raise RuntimeError(
+                    f"GPU {PINNED_SHARED_GPU_INDEX} 当前非空闲（可能被另一线程或其他用户占用），"
+                    f"为遵守「共用同一张卡」约定已中止，未自动漂移到其他卡。空闲卡: {idle}。"
+                )
+            chosen_indices = [PINNED_SHARED_GPU_INDEX]
         os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(str(i) for i in chosen_indices)
 
     for idx in chosen_indices:
@@ -196,6 +203,15 @@ def enforce_single_a100_quota(
         with open(TEMP_2ND_GPU_AUDIT_PATH, "a", encoding="utf-8") as af:
             af.write(json.dumps(audit_entry, ensure_ascii=False) + "\n")
         print(f"\033[1;31m{red_alert}\033[0m", flush=True)
+
+    # Make the shared ledger record the physical card actually used (it used to hard-code GPU 0).
+    try:
+        if OWNER_FILE_PATH.exists():
+            _meta = json.loads(OWNER_FILE_PATH.read_text(encoding="utf-8"))
+            _meta["gpu_index"] = chosen_indices
+            OWNER_FILE_PATH.write_text(json.dumps(_meta, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
 
     props = torch.cuda.get_device_properties(0)
     return {
