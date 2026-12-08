@@ -11,5 +11,6 @@ Thumbs.db
 
 # Logs & temporary files
 *.log
+.autoresearch_server.*
 tmp/
 node_modules/

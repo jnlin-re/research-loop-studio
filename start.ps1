@@ -1,6 +1,7 @@
 ﻿param(
   [int]$Port = 4173,
-  [switch]$NoBrowser
+  [switch]$NoBrowser,
+  [switch]$Detached
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,6 +74,22 @@ if (-not $NoBrowser) {
     Start-Sleep -Seconds 1
     Start-Process "http://127.0.0.1:$p"
   } -ArgumentList $ActivePort | Out-Null
+}
+
+if ($Detached) {
+  $LogOut = Join-Path $ScriptDir ".autoresearch_server.out.log"
+  $LogErr = Join-Path $ScriptDir ".autoresearch_server.err.log"
+  $Proc = Start-Process -FilePath $NodeExe -ArgumentList @("server.mjs") -WorkingDirectory $ScriptDir -WindowStyle Hidden -RedirectStandardOutput $LogOut -RedirectStandardError $LogErr -PassThru
+  $Proc.Id | Set-Content (Join-Path $ScriptDir ".autoresearch_server.pid")
+  for ($w = 0; $w -lt 25; $w++) {
+    Start-Sleep -Milliseconds 200
+    if (Get-NetTCPConnection -LocalPort $ActivePort -State Listen -ErrorAction SilentlyContinue) {
+      Write-Host "Detached AutoResearch server is live (PID=$($Proc.Id)) on http://127.0.0.1:$ActivePort" -ForegroundColor Green
+      exit 0
+    }
+  }
+  Write-Error "Detached server failed to bind port $ActivePort. Check $LogErr"
+  exit 1
 }
 
 & $NodeExe "server.mjs" 2>&1 | ForEach-Object { $_ }

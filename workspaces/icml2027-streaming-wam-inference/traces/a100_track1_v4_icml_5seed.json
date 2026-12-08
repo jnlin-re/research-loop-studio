@@ -1,0 +1,443 @@
+{
+  "benchmark": "ICML2027_Track1_v4_0_SP_NW_Mem_vs_WorldMem_and_RLS_5Seed",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "icml2027-v4-sp-nw-mem",
+      "pid": 2618639,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T10:54:59Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "temp_second_gpu_active": false,
+  "runtime_sec": 116.93,
+  "peak_gpu_vram_gib": 0.8,
+  "dataset": {
+    "total_episodes": 12,
+    "total_frames": 1176
+  },
+  "backbone": {
+    "vae_class": "AutoencoderKLWan",
+    "vae_params_m": 126.89,
+    "load_sec": 3.69
+  },
+  "mechanistic_diagnostics": {
+    "v4_0_active_patch_flushes_per_ep": 9.47,
+    "v4_0_static_patch_flushes_per_ep": 3.92,
+    "worldmem_unbounded_avg_slots": 71.7,
+    "v4_0_bounded_slots": 16.0
+  },
+  "methods": {
+    "oracle_gt": {
+      "world_model": {
+        "cos_all": {
+          "mean": 1.0,
+          "std": 0.0
+        },
+        "cos_active": {
+          "mean": 1.0,
+          "std": 0.0
+        },
+        "cos_static": {
+          "mean": 1.0,
+          "std": 0.0
+        },
+        "mse_all": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "mse_active": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "mse_static": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "psnr_db": {
+          "mean": 50.0,
+          "std": 0.0
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 35.6962,
+          "std": 14.2482
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.2643,
+          "std": 0.0389
+        },
+        "chained_avg_len": {
+          "mean": 1.3266,
+          "std": 0.1439
+        }
+      }
+    },
+    "no_memory": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.2286,
+          "std": 0.0137
+        },
+        "cos_active": {
+          "mean": 0.1754,
+          "std": 0.0247
+        },
+        "cos_static": {
+          "mean": 0.3084,
+          "std": 0.0042
+        },
+        "mse_all": {
+          "mean": 0.8863,
+          "std": 0.0483
+        },
+        "mse_active": {
+          "mean": 1.1901,
+          "std": 0.0964
+        },
+        "mse_static": {
+          "mean": 0.5826,
+          "std": 0.0008
+        },
+        "psnr_db": {
+          "mean": 13.6701,
+          "std": 0.2293
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 8.6076,
+          "std": 3.7336
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.3707,
+          "std": 0.0262
+        },
+        "chained_avg_len": {
+          "mean": 1.0617,
+          "std": 0.0465
+        }
+      }
+    },
+    "pose_voxel_ema": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.0106,
+          "std": 0.0
+        },
+        "cos_active": {
+          "mean": 0.0106,
+          "std": 0.0
+        },
+        "cos_static": {
+          "mean": 0.0106,
+          "std": 0.0
+        },
+        "mse_all": {
+          "mean": 0.9248,
+          "std": 0.0532
+        },
+        "mse_active": {
+          "mean": 1.212,
+          "std": 0.1063
+        },
+        "mse_static": {
+          "mean": 0.6377,
+          "std": 0.0
+        },
+        "psnr_db": {
+          "mean": 13.8206,
+          "std": 0.1536
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 7.0886,
+          "std": 3.8602
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.3748,
+          "std": 0.0259
+        },
+        "chained_avg_len": {
+          "mean": 1.0468,
+          "std": 0.0468
+        }
+      }
+    },
+    "v3_1_old_ridge_rls": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.3743,
+          "std": 0.006
+        },
+        "cos_active": {
+          "mean": 0.4486,
+          "std": 0.0077
+        },
+        "cos_static": {
+          "mean": 0.2142,
+          "std": 0.0008
+        },
+        "mse_all": {
+          "mean": 0.6996,
+          "std": 0.0368
+        },
+        "mse_active": {
+          "mean": 0.8628,
+          "std": 0.0733
+        },
+        "mse_static": {
+          "mean": 0.5365,
+          "std": 0.0007
+        },
+        "psnr_db": {
+          "mean": 14.5087,
+          "std": 0.116
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 8.8608,
+          "std": 3.3491
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.3619,
+          "std": 0.026
+        },
+        "chained_avg_len": {
+          "mean": 1.0641,
+          "std": 0.0428
+        }
+      }
+    },
+    "sliding_fifo_k16": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.8958,
+          "std": 0.0111
+        },
+        "cos_active": {
+          "mean": 0.8791,
+          "std": 0.0233
+        },
+        "cos_static": {
+          "mean": 0.9396,
+          "std": 0.0
+        },
+        "mse_all": {
+          "mean": 0.1837,
+          "std": 0.0095
+        },
+        "mse_active": {
+          "mean": 0.3036,
+          "std": 0.019
+        },
+        "mse_static": {
+          "mean": 0.0639,
+          "std": 0.0
+        },
+        "psnr_db": {
+          "mean": 22.4215,
+          "std": 0.4622
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 20.5063,
+          "std": 5.7591
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.3023,
+          "std": 0.0268
+        },
+        "chained_avg_len": {
+          "mean": 1.1781,
+          "std": 0.066
+        }
+      }
+    },
+    "worldmem_unbounded": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.8391,
+          "std": 0.0184
+        },
+        "cos_active": {
+          "mean": 0.7699,
+          "std": 0.0392
+        },
+        "cos_static": {
+          "mean": 0.9654,
+          "std": 0.0
+        },
+        "mse_all": {
+          "mean": 0.2678,
+          "std": 0.0218
+        },
+        "mse_active": {
+          "mean": 0.4974,
+          "std": 0.0437
+        },
+        "mse_static": {
+          "mean": 0.0382,
+          "std": 0.0
+        },
+        "psnr_db": {
+          "mean": 21.9993,
+          "std": 0.69
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 24.3038,
+          "std": 6.7813
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.3034,
+          "std": 0.0325
+        },
+        "chained_avg_len": {
+          "mean": 1.2151,
+          "std": 0.073
+        }
+      }
+    },
+    "v4_0_sp_nw_mem_k16": {
+      "world_model": {
+        "cos_all": {
+          "mean": 0.9097,
+          "std": 0.0092
+        },
+        "cos_active": {
+          "mean": 0.8813,
+          "std": 0.0154
+        },
+        "cos_static": {
+          "mean": 0.9601,
+          "std": 0.0
+        },
+        "mse_all": {
+          "mean": 0.1487,
+          "std": 0.0153
+        },
+        "mse_active": {
+          "mean": 0.251,
+          "std": 0.0306
+        },
+        "mse_static": {
+          "mean": 0.0464,
+          "std": 0.0
+        },
+        "psnr_db": {
+          "mean": 25.2498,
+          "std": 0.4452
+        }
+      },
+      "flow_policy": {
+        "s1_sr_pct": {
+          "mean": 97.7305,
+          "std": 1.3642
+        },
+        "s2_occ_sr_pct": {
+          "mean": 25.0633,
+          "std": 8.9238
+        },
+        "s2_occ_action_l1": {
+          "mean": 0.2915,
+          "std": 0.0326
+        },
+        "chained_avg_len": {
+          "mean": 1.2227,
+          "std": 0.0947
+        }
+      }
+    }
+  },
+  "paired_gains_v4_0": {
+    "vs_no_memory_s2_sr": {
+      "delta_mean": 16.4557,
+      "delta_std": 6.2655,
+      "paired_t": 5.87
+    },
+    "vs_pose_voxel_s2_sr": {
+      "delta_mean": 17.9747,
+      "delta_std": 6.5408,
+      "paired_t": 6.14
+    },
+    "vs_old_v3_1_rls_s2_sr": {
+      "delta_mean": 16.2025,
+      "delta_std": 7.1269,
+      "paired_t": 5.08
+    },
+    "vs_sliding_fifo_k16_s2_sr": {
+      "delta_mean": 4.557,
+      "delta_std": 3.6468,
+      "paired_t": 2.79
+    },
+    "vs_worldmem_unbounded_s2_sr": {
+      "delta_mean": 0.7595,
+      "delta_std": 4.0625,
+      "paired_t": 0.42
+    },
+    "vs_worldmem_psnr": {
+      "delta_mean": 3.2504,
+      "delta_std": 0.2833,
+      "paired_t": 25.65
+    },
+    "vs_worldmem_cos_active": {
+      "delta_mean": 0.1113,
+      "delta_std": 0.0239,
+      "paired_t": 10.41
+    },
+    "vs_sliding_fifo_psnr": {
+      "delta_mean": 2.8283,
+      "delta_std": 0.2892,
+      "paired_t": 21.87
+    },
+    "vs_old_v3_1_rls_psnr": {
+      "delta_mean": 10.7411,
+      "delta_std": 0.4957,
+      "paired_t": 48.46
+    }
+  }
+}
