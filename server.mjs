@@ -13,9 +13,11 @@ import { countdown } from './src/submission/deadlines.mjs';
 import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
 import { generateRunReport } from './src/submission/reportGenerator.mjs';
-import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
+import { curatedToBibtex, enrichReferenceMetadata, listAllLiterature } from './src/engine/curatedLiterature.mjs';
+import { buildRunIdeaEvolution, getIdeaById, getIdeaCatalog } from './src/engine/ideaCatalog.mjs';
+import { surveyLiterature } from './src/engine/researchTools.mjs';
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.3.0';
 const SERVER_STARTED_AT = new Date().toISOString();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -265,6 +267,36 @@ export function createServer() {
         return sendJson(res, 200, { templates: BUILTIN_TEMPLATES });
       }
 
+      // ---------------- Research Idea Evolution & Literature Provenance ----------------
+      if (pathname === '/api/ideas' && method === 'GET') {
+        const track = parsedUrl.searchParams.get('track') || 'ALL';
+        return sendJson(res, 200, getIdeaCatalog({ track }));
+      }
+      const ideaDetailMatch = pathname.match(/^\/api\/ideas\/([^/]+)$/);
+      if (ideaDetailMatch && method === 'GET') {
+        const idea = getIdeaById(decodeURIComponent(ideaDetailMatch[1]));
+        if (!idea) return sendJson(res, 404, { error: 'Idea not found' });
+        return sendJson(res, 200, { idea });
+      }
+      if (pathname === '/api/literature' && method === 'GET') {
+        const papers = listAllLiterature({
+          domain: parsedUrl.searchParams.get('domain') || 'ALL',
+          venue: parsedUrl.searchParams.get('venue') || 'ALL',
+          orgType: parsedUrl.searchParams.get('orgType') || 'ALL',
+          search: parsedUrl.searchParams.get('search') || '',
+        });
+        return sendJson(res, 200, { count: papers.length, papers });
+      }
+      if (pathname === '/api/literature/survey' && method === 'POST') {
+        const body = await readBodyJson(req);
+        const result = await surveyLiterature({
+          query: String(body.query || ''),
+          domain: body.domain || 'ALL',
+          online: body.online !== false,
+        });
+        return sendJson(res, 200, result);
+      }
+
       // ---------------- 2027 venue submission compliance ----------------
       if (pathname === '/api/submission/deadlines' && method === 'GET') {
         return sendJson(res, 200, countdown(new Date()));
@@ -354,6 +386,14 @@ export function createServer() {
           return sendJson(res, 200, report);
         }
 
+        // GET /api/runs/:runId/ideas — Macro idea lineage + dynamic per-iteration hypothesis evolution
+        if (sub === 'ideas' && method === 'GET') {
+          const liveState = ctx.orch ? ctx.orch.getPublicState() : null;
+          const evolution = buildRunIdeaEvolution(ctx.runDir, liveState);
+          if (!evolution) return sendJson(res, 404, { error: `Run state not found: ${runId}` });
+          return sendJson(res, 200, evolution);
+        }
+
         // Control endpoints: start / pause / step / stop
         if (['start', 'pause', 'step', 'stop'].includes(sub) && method === 'POST') {
           if (!ctx.orch) {
@@ -372,6 +412,9 @@ export function createServer() {
           const iterNum = Number(iterMatch[1]);
           const artifacts = ctx.store.readIterationArtifacts(iterNum);
           if (!artifacts) return sendJson(res, 404, { error: `Artifacts for iteration ${iterNum} not found` });
+          if (Array.isArray(artifacts.research?.references)) {
+            artifacts.research.references = artifacts.research.references.map((r) => enrichReferenceMetadata(r));
+          }
           return sendJson(res, 200, { iteration: iterNum, artifacts });
         }
 

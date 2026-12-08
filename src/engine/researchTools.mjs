@@ -1,5 +1,5 @@
 import { createGenericFault, FAULT_CATEGORIES } from './diagnostics.mjs';
-import { CURATED_LITERATURE } from './curatedLiterature.mjs';
+import { CURATED_LITERATURE, enrichReferenceMetadata, listAllLiterature } from './curatedLiterature.mjs';
 
 /**
  * Inspect workspace files to extract structural insights for the RESEARCH phase.
@@ -138,7 +138,7 @@ export async function conductResearch({
 
     let onlineCount = 0;
     if (arxivRes.status === 'fulfilled' && arxivRes.value.length) {
-      findings.push(...arxivRes.value);
+      findings.push(...arxivRes.value.map((p) => enrichReferenceMetadata(p)));
       onlineCount += arxivRes.value.length;
       logger.info('RESEARCH', iteration, 'research.arxiv_ok', `从 arXiv 检索到 ${arxivRes.value.length} 篇相关论文`, {
         data: { query, count: arxivRes.value.length, titles: arxivRes.value.map((p) => p.title) },
@@ -160,7 +160,7 @@ export async function conductResearch({
     }
 
     if (ghRes.status === 'fulfilled' && ghRes.value.length) {
-      findings.push(...ghRes.value);
+      findings.push(...ghRes.value.map((r) => enrichReferenceMetadata(r)));
       onlineCount += ghRes.value.length;
       logger.info('RESEARCH', iteration, 'research.github_ok', `从 GitHub 检索到 ${ghRes.value.length} 个相关开源项目`, {
         data: { query, repos: ghRes.value.map((r) => r.title) },
@@ -179,7 +179,7 @@ export async function conductResearch({
   ];
   const existingTitles = new Set(findings.map((f) => f.title.toLowerCase()));
   for (const item of curated) {
-    if (!existingTitles.has(item.title.toLowerCase()) && findings.length < 6) {
+    if (!existingTitles.has(item.title.toLowerCase()) && findings.length < 7) {
       findings.push(item);
     }
   }
@@ -197,5 +197,36 @@ export async function conductResearch({
     targetSnapshots: codebase.targetSnapshots,
     programMd: codebase.programMd,
     references: findings,
+  };
+}
+
+/**
+ * Interactive on-demand literature survey combining curated verified papers + live arXiv & GitHub search.
+ */
+export async function surveyLiterature({ query = '', domain = 'ALL', online = true } = {}) {
+  const startedAt = Date.now();
+  const curatedMatches = listAllLiterature({ domain, search: query });
+  const liveFindings = [];
+  let onlineStatus = online ? 'attempted' : 'offline';
+
+  if (online && String(query || '').trim()) {
+    const [ax, gh] = await Promise.allSettled([
+      queryArxiv(query.trim(), 5, 5500),
+      queryGitHub(query.trim(), 3, 5500),
+    ]);
+    if (ax.status === 'fulfilled') liveFindings.push(...ax.value.map((x) => enrichReferenceMetadata(x)));
+    if (gh.status === 'fulfilled') liveFindings.push(...gh.value.map((x) => enrichReferenceMetadata(x)));
+    onlineStatus = liveFindings.length > 0 ? 'online-ok' : 'offline-fallback';
+  }
+
+  return {
+    query,
+    domain,
+    onlineStatus,
+    durationMs: Date.now() - startedAt,
+    curatedCount: curatedMatches.length,
+    liveCount: liveFindings.length,
+    curated: curatedMatches,
+    live: liveFindings,
   };
 }

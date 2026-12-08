@@ -11,7 +11,9 @@ import { countdown } from './src/submission/deadlines.mjs';
 import { verifyBibtex } from './src/submission/bibVerifier.mjs';
 import { buildDisclosure } from './src/submission/disclosure.mjs';
 import { generateRunReport } from './src/submission/reportGenerator.mjs';
-import { curatedToBibtex } from './src/engine/curatedLiterature.mjs';
+import { curatedToBibtex, listAllLiterature } from './src/engine/curatedLiterature.mjs';
+import { buildRunIdeaEvolution, getIdeaCatalog } from './src/engine/ideaCatalog.mjs';
+import { surveyLiterature } from './src/engine/researchTools.mjs';
 
 const args = process.argv.slice(2);
 const cmd = args[0] || 'help';
@@ -108,6 +110,72 @@ async function main() {
     console.log(`可读追踪日志: ${path.join(runDir, 'trace.log')}`);
     console.log(`长期记忆文档: ${path.join(runDir, 'MEMORY.md')}`);
     console.log(`实验台账 TSV: ${path.join(runDir, 'results.tsv')}`);
+    return;
+  }
+
+  if (cmd === 'ideas') {
+    const runId = args[1] && !args[1].startsWith('--') ? args[1] : null;
+    if (runId) {
+      const runDir = path.join(PROJECT_ROOT, 'runs', runId);
+      if (!fs.existsSync(runDir)) {
+        console.error(`未找到运行目录: ${runDir}`);
+        process.exit(1);
+      }
+      const evo = buildRunIdeaEvolution(runDir);
+      console.log(`\nRun ${runId} 动态假设/Idea 演进链 (${evo.title}):\n`);
+      for (const st of evo.iterationIdeas) {
+        console.log(`  [${st.version}] [${st.ratchetDecision}] ${st.title} (${st.deltaText})`);
+        console.log(`    ├─ 为什么演进至此: ${st.whyUpdated.triggerTitle}`);
+        console.log(`    └─ 来源论文: ${(st.sourcePapers || []).map((p) => `${p.venue?.badge || p.source} · ${p.title.slice(0, 42)}`).join(' | ') || '基线锚点'}\n`);
+      }
+      return;
+    }
+    const track = flags.track || 'ALL';
+    const cat = getIdeaCatalog({ track });
+    console.log(`\n================== AutoResearch Idea 演进与论文溯源总览 (track=${track}) ==================\n`);
+    for (const n of cat.timeline) {
+      console.log(`[${n.version}] [${n.statusLabel}] ${n.title}`);
+      console.log(`  目标顶会: ${n.targetVenue}`);
+      console.log(`  一句话摘要: ${n.oneLiner}`);
+      console.log(`  为什么从 ${n.whyUpdated.fromVersion} 更新至此: ${n.whyUpdated.triggerTitle}`);
+      if (n.nextPivot) {
+        console.log(`  后续为何被 ${n.nextPivot.toVersion} 替代: ${n.nextPivot.reasonTitle}`);
+      }
+      console.log(`  来源论文 (${n.sourcePapers.length} 篇):`);
+      for (const p of n.sourcePapers) {
+        const orgs = (p.institutions || []).map((o) => o.short).join(' / ');
+        console.log(`    - [${p.venue?.badge || 'Ref'}] [${orgs}] ${p.title}`);
+      }
+      console.log('');
+    }
+    return;
+  }
+
+  if (cmd === 'literature') {
+    const query = flags.query || '';
+    const domain = flags.domain || 'ALL';
+    if (flags.online && query) {
+      const res = await surveyLiterature({ query, domain, online: true });
+      console.log(`\n实时文献调研 (query="${query}", status=${res.onlineStatus}, 耗时=${res.durationMs}ms):\n`);
+      console.log(`--- 本地权威认证文献匹配 (${res.curatedCount}) ---`);
+      for (const p of res.curated) {
+        const orgs = (p.institutions || []).map((o) => o.short).join(' / ');
+        console.log(`  [${p.venue?.badge}] [${orgs}] ${p.title} (${p.url || 'Book'})`);
+      }
+      console.log(`\n--- arXiv / GitHub 实时检索发现 (${res.liveCount}) ---`);
+      for (const p of res.live) {
+        console.log(`  [${p.venue?.badge || p.source}] ${p.title} (${p.url})`);
+      }
+      return;
+    }
+    const papers = listAllLiterature({ domain, venue: flags.venue || 'ALL', orgType: flags.org || 'ALL', search: query });
+    console.log(`\n内置权威来源论文库 (共 ${papers.length} 篇):\n`);
+    for (const p of papers) {
+      const orgs = (p.institutions || []).map((o) => `${o.type === 'big-tech' ? '🏢' : o.type === 'university' ? '🎓' : '🔬'}${o.short}`).join(' · ');
+      console.log(`  [${p.venue?.badge || p.source}] ${orgs}`);
+      console.log(`    ${p.title}`);
+      console.log(`    链接: ${p.url || '(经典专著)'}\n`);
+    }
     return;
   }
 
@@ -294,6 +362,9 @@ async function main() {
 
 用法:
   node cli.mjs templates
+  node cli.mjs ideas [--track ALL|wam-icml|edge-cloud|ml|ir]
+  node cli.mjs ideas <runId>
+  node cli.mjs literature [--domain ALL|wam-icml|edge-cloud|ml|ir] [--org big-tech|university|lab] [--query "<kw>"] [--online]
   node cli.mjs run --template ml-nano-regression --iterations 6 [--offline]
   node cli.mjs run --template hybrid-search-ranker --iterations 4
   node cli.mjs run --workspace <dir> --editable target.mjs --eval "node eval.mjs" --provider openai-compatible --api-key <key> --model gpt-4o-mini

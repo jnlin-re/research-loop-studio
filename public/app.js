@@ -23,6 +23,13 @@ const appState = {
   iterCache: new Map(),
   sse: null,
   activeTab: 'agents',
+  ideaCatalog: null,
+  ideaTrackFilter: 'ALL',
+  selectedIdeaId: 'idea-v3.0-icml-active',
+  literature: [],
+  paperLookup: new Map(),
+  runIdeas: null,
+  selectedRunIdeaIter: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -71,8 +78,10 @@ async function api(url, opts = {}) {
 
 async function init() {
   bindEvents();
+  bindIdeaCenterEvents();
   await loadProjectGit();
   await loadTemplates();
+  await preloadIdeaCatalog();
   await loadRuns();
   if (appState.runs.length > 0) {
     await selectRun(appState.runs[0].runId);
@@ -163,10 +172,13 @@ async function selectRun(runId) {
   appState.selectedIter = null;
   appState.runAgents = null;
   appState.runGit = null;
+  appState.runIdeas = null;
+  appState.selectedRunIdeaIter = null;
   $('gitShowRef').textContent = '点击左侧任意 Commit 或归档 Ref';
   $('gitShowStat').textContent = '';
   $('gitShowPatch').textContent = '选择左侧的提交记录查看完整的 git diff 变更内容。';
   $('welcomePane').classList.add('hidden');
+  $('ideaCenterPane').classList.add('hidden');
   $('dashboardPane').classList.remove('hidden');
 
   if (appState.sse) {
@@ -176,6 +188,7 @@ async function selectRun(runId) {
 
   await refreshActiveRunData();
   await refreshRunAgents();
+  await refreshRunIdeas();
   await refreshRunGit();
   await refreshLogs();
   connectSse(runId);
@@ -235,6 +248,7 @@ function connectSse(runId) {
     if (prevIter !== state.currentIteration || prevStatus !== state.status || prevDoneLen !== nextDoneLen) {
       await refreshActiveRunData();
       await refreshRunAgents();
+      await refreshRunIdeas();
       await refreshRunGit();
       await loadRuns();
     }
@@ -657,14 +671,19 @@ function renderInspectorArtifacts(iterNum, a) {
   }
 
   const refs = (a.research?.references || [])
-    .map(
-      (r) => `
-      <div class="ref-item">
-        <span class="mono-tag">${escapeHtml(r.source)}</span>
-        <a href="${escapeHtml(r.url)}" target="_blank" rel="noreferrer">${escapeHtml(r.title)}</a>
-        <div class="muted" style="margin-top:2px;">${escapeHtml(r.summary || '')}</div>
-      </div>`,
-    )
+    .map((r) => {
+      registerPaperInLookup(r);
+      const pKey = r.key || r.title || '';
+      return `
+      <div class="ref-item" style="cursor:pointer;" onclick="window.__openPaperByUid(${escapeHtml(JSON.stringify(pKey))})">
+        <div class="prov-badges" style="margin-bottom:4px;">${renderPaperBadgesHtml(r)}</div>
+        <div>
+          ${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()"><strong>${escapeHtml(r.title)}</strong></a>` : `<strong>${escapeHtml(r.title)}</strong>`}
+          <span class="muted" style="font-size:11px;margin-left:6px;">[点击查看溯源卡]</span>
+        </div>
+        <div class="muted" style="margin-top:3px;">${escapeHtml(r.summary || '')}</div>
+      </div>`;
+    })
     .join('');
 
   const bottlenecks = (a.diagnosis?.bottlenecks || [])
@@ -1393,6 +1412,631 @@ function bindSubmissionEvents() {
   });
 }
 bindSubmissionEvents();
+
+// ============================================================================
+// Idea Evolution Timeline & Verified Source Paper Provenance Center
+// ============================================================================
+
+function registerPaperInLookup(paper) {
+  if (!paper) return;
+  if (paper.key) appState.paperLookup.set(paper.key, paper);
+  if (paper.title) appState.paperLookup.set(paper.title, paper);
+}
+
+function renderPaperBadgesHtml(p = {}) {
+  const parts = [];
+  if (p.venue?.badge) {
+    parts.push(`<span class="pbadge pbadge-venue" title="${escapeHtml(p.venue.fullName || p.venue.badge)}">🏆 ${escapeHtml(p.venue.badge)}</span>`);
+  } else if (p.source) {
+    parts.push(`<span class="mono-tag">${escapeHtml(p.source)}</span>`);
+  }
+
+  for (const ins of p.institutions || []) {
+    if (ins.type === 'big-tech') {
+      parts.push(`<span class="pbadge pbadge-big-tech" title="科技大厂研究院: ${escapeHtml(ins.name)}">🏢 ${escapeHtml(ins.short || ins.name)}</span>`);
+    } else if (ins.type === 'university') {
+      parts.push(`<span class="pbadge pbadge-university" title="知名高校: ${escapeHtml(ins.name)}">🎓 ${escapeHtml(ins.short || ins.name)}</span>`);
+    } else if (ins.type === 'lab') {
+      parts.push(`<span class="pbadge pbadge-lab" title="顶尖实验室: ${escapeHtml(ins.name)}">🔬 ${escapeHtml(ins.short || ins.name)}</span>`);
+    }
+  }
+  return parts.join('');
+}
+
+function openPaperByUid(uid) {
+  const p = appState.paperLookup.get(uid);
+  if (!p) return;
+  $('paperModalTitle').textContent = `📚 来源论文溯源详情 · ${p.venue?.badge || p.source || ''}`;
+
+  const orgRows = (p.institutions || [])
+    .map((ins) => {
+      const tag = ins.type === 'big-tech' ? '🏢 科技大厂' : ins.type === 'university' ? '🎓 知名高校' : '🔬 顶尖实验室';
+      const cls = ins.type === 'big-tech' ? 'pbadge-big-tech' : ins.type === 'university' ? 'pbadge-university' : 'pbadge-lab';
+      return `<span class="pbadge ${cls}">${tag}：${escapeHtml(ins.name)}</span>`;
+    })
+    .join(' ');
+
+  const techPills = (p.keyTechniques || []).map((k) => `<span class="mono-tag">${escapeHtml(k)}</span>`).join(' ');
+
+  $('paperModalBody').innerHTML = `
+    <div>
+      <div class="prov-badges" style="margin-bottom:8px;">
+        ${p.venue?.badge ? `<span class="pbadge pbadge-venue">🏆 ${escapeHtml(p.venue.badge)} (${escapeHtml(p.venue.trackTag || '')})</span>` : ''}
+        ${p.year ? `<span class="mono-tag">年份: ${escapeHtml(p.year)}</span>` : ''}
+        ${p.arxivId ? `<span class="mono-tag">arXiv:${escapeHtml(p.arxivId)}</span>` : ''}
+        ${p.doi ? `<span class="mono-tag">DOI:${escapeHtml(p.doi)}</span>` : ''}
+      </div>
+      <h3 style="margin:4px 0 6px;font-size:16px;line-height:1.4;">${escapeHtml(p.title)}</h3>
+      ${p.venue?.fullName ? `<div class="muted" style="font-size:12px;margin-bottom:4px;"><strong>发表会议 / 出处全称：</strong>${escapeHtml(p.venue.fullName)}</div>` : ''}
+      ${p.authors ? `<div class="muted" style="font-size:12px;margin-bottom:8px;"><strong>作者列表：</strong>${escapeHtml(p.authors)}</div>` : ''}
+      ${orgRows ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${orgRows}</div>` : ''}
+      ${
+        p.url
+          ? `<div style="margin-bottom:10px;"><a class="btn btn-secondary btn-sm" style="text-decoration:none;display:inline-block;" href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer">🔗 打开权威原文链接 (${escapeHtml(p.url)}) ↗</a></div>`
+          : ''
+      }
+    </div>
+
+    <div class="mechanism-box">
+      <h4>论文核心工作摘要</h4>
+      <div>${escapeHtml(p.summary || '—')}</div>
+      ${techPills ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">${techPills}</div>` : ''}
+    </div>
+
+    ${
+      p.inspiration
+        ? `
+    <div class="form-divider">该论文如何塑造并推动了我们的 Idea？</div>
+    <div class="paper-insp-grid">
+      <div class="paper-insp-col" style="border-top:3px solid var(--keep);">
+        <h5>💡 我们汲取的核心启发</h5>
+        <div>${escapeHtml(p.inspiration.borrowed || '—')}</div>
+      </div>
+      <div class="paper-insp-col" style="border-top:3px solid var(--discard);">
+        <h5>⚠️ 原论文仍存痛点 / 局限</h5>
+        <div>${escapeHtml(p.inspiration.limitation || '—')}</div>
+      </div>
+      <div class="paper-insp-col" style="border-top:3px solid var(--accent);">
+        <h5>🚀 我们新 Idea 的突破切入点</h5>
+        <div>${escapeHtml(p.inspiration.ourDelta || '—')}</div>
+      </div>
+    </div>`
+        : ''
+    }
+  `;
+
+  $('paperDetailModal').classList.remove('hidden');
+}
+window.__openPaperByUid = openPaperByUid;
+
+async function preloadIdeaCatalog() {
+  try {
+    const [cat, lit] = await Promise.all([
+      api(`/api/ideas?track=${encodeURIComponent(appState.ideaTrackFilter)}`),
+      api('/api/literature'),
+    ]);
+    appState.ideaCatalog = cat;
+    appState.literature = lit.papers || [];
+    for (const p of appState.literature) registerPaperInLookup(p);
+    for (const n of cat.timeline || []) {
+      for (const sp of n.sourcePapers || []) registerPaperInLookup(sp);
+    }
+  } catch (err) {
+    console.warn('preloadIdeaCatalog warning:', err);
+  }
+}
+
+async function openIdeaCenter(focusIdeaId = null) {
+  $('welcomePane').classList.add('hidden');
+  $('dashboardPane').classList.add('hidden');
+  $('ideaCenterPane').classList.remove('hidden');
+  $('btnBackToDashboard').classList.toggle('hidden', !appState.activeRunId);
+
+  const cat = await api(`/api/ideas?track=${encodeURIComponent(appState.ideaTrackFilter)}`);
+  appState.ideaCatalog = cat;
+  for (const n of cat.timeline || []) {
+    for (const sp of n.sourcePapers || []) registerPaperInLookup(sp);
+  }
+
+  if (focusIdeaId) {
+    appState.selectedIdeaId = focusIdeaId;
+  } else if (!cat.timeline.some((n) => n.id === appState.selectedIdeaId)) {
+    const firstActive = cat.currentIdeas[0] || cat.timeline[cat.timeline.length - 1];
+    appState.selectedIdeaId = firstActive?.id || null;
+  }
+
+  renderIdeaCenter();
+  await refreshLiteratureLibrary();
+}
+window.__openIdeaCenter = openIdeaCenter;
+
+function closeIdeaCenterToRun() {
+  $('ideaCenterPane').classList.add('hidden');
+  if (appState.activeRunId) {
+    $('dashboardPane').classList.remove('hidden');
+  } else {
+    $('welcomePane').classList.remove('hidden');
+  }
+}
+
+function renderIdeaCenter() {
+  const cat = appState.ideaCatalog;
+  if (!cat) return;
+  const s = cat.summary;
+
+  $('ideaStatsStrip').innerHTML = `
+    <div class="idea-stat-chip">
+      <div class="lbl">🟢 目前主攻定稿 Idea</div>
+      <div class="val" style="color:var(--keep);">${s.currentCount} 个 (含 2 篇 2027 顶会正交方案)</div>
+      <div class="sub">ICML 2027 算法篇 + IEEE ICDCS 2027 系统篇</div>
+    </div>
+    <div class="idea-stat-chip">
+      <div class="lbl">🕓 历史演进 / 转向版本</div>
+      <div class="val" style="color:var(--discard);">${s.historicalCount} 个历史迭代节点</div>
+      <div class="sub">v1.0 重训否决 → v1.1 去臃肿 → v2.0 状态折叠 → v2.1 分叉</div>
+    </div>
+    <div class="idea-stat-chip">
+      <div class="lbl">🏆 权威来源论文与顶会</div>
+      <div class="val" style="color:#4338ca;">${s.totalVerifiedSources} 篇核验文献 · ${s.distinctVenues.length} 类顶会</div>
+      <div class="sub" title="${escapeHtml(s.distinctVenues.join(' / '))}">${escapeHtml(s.distinctVenues.slice(0, 6).join(' · '))}</div>
+    </div>
+    <div class="idea-stat-chip">
+      <div class="lbl">🏢 覆盖大厂 / 名校 / 顶尖实验室</div>
+      <div class="val">${s.bigTechOrgs.length} 大厂 · ${s.topUniversities.length} 名校 · ${s.famousLabs.length} 实验室</div>
+      <div class="sub" title="${escapeHtml([...s.bigTechOrgs, ...s.topUniversities].join(' / '))}">${escapeHtml([...s.bigTechOrgs.slice(0, 3), ...s.topUniversities.slice(0, 3)].join(' · '))}</div>
+    </div>
+  `;
+
+  // Render Current Active Ideas banner grid
+  $('currentIdeasGrid').innerHTML = (cat.currentIdeas || [])
+    .map((idea) => {
+      const sel = idea.id === appState.selectedIdeaId ? 'selected' : '';
+      const venueChips = [...new Set((idea.sourcePapers || []).map((p) => p.venue?.badge).filter(Boolean))]
+        .slice(0, 4)
+        .map((b) => `<span class="pbadge pbadge-venue">🏆 ${escapeHtml(b)}</span>`)
+        .join('');
+      return `
+      <div class="active-idea-card ${sel}" data-select-idea="${escapeHtml(idea.id)}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="pill pill-keep">${escapeHtml(idea.version)} · 目前主攻</span>
+          <span class="mono-tag">${escapeHtml(idea.targetVenue)}</span>
+        </div>
+        <h4>${escapeHtml(idea.title)}</h4>
+        <div class="muted" style="font-size:12px;">${escapeHtml(idea.oneLiner)}</div>
+        <div class="prov-badges">${venueChips}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
+          <span style="font-size:11.5px;font-weight:700;color:var(--accent);">🔍 点击查看为何演进至此 &amp; ${idea.sourcePapers.length} 篇来源论文 →</span>
+          ${
+            idea.linkedTemplateId
+              ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();window.__quickLaunch(${escapeHtml(JSON.stringify(idea.linkedTemplateId))})">🚀 启动实验</button>`
+              : ''
+          }
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  $('currentIdeasGrid').querySelectorAll('[data-select-idea]').forEach((el) => {
+    el.addEventListener('click', () => {
+      appState.selectedIdeaId = el.dataset.selectIdea;
+      renderIdeaCenter();
+      $('ideaDetailBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  });
+
+  // Render Historical -> Current Evolution Timeline
+  const timelineHtml = [];
+  const nodes = cat.timeline || [];
+  nodes.forEach((node, idx) => {
+    if (idx > 0 && node.whyUpdated?.triggerTitle) {
+      timelineHtml.push(`
+        <div class="idea-pivot-connector">
+          <strong>⚡ 为什么更新 Idea (${escapeHtml(node.whyUpdated.fromVersion)} → ${escapeHtml(node.version)})：</strong>
+          ${escapeHtml(node.whyUpdated.triggerTitle)}
+        </div>
+      `);
+    }
+    const activeCls = node.id === appState.selectedIdeaId ? 'active' : '';
+    const pillCls =
+      node.status === 'CURRENT' ? 'pill-keep' : node.status === 'REJECTED' ? 'pill-crash' : 'pill-discard';
+    timelineHtml.push(`
+      <div class="idea-node-card status-${escapeHtml(node.status)} ${activeCls}" data-idea-node="${escapeHtml(node.id)}">
+        <div class="idea-node-top">
+          <span class="pill ${pillCls}">${escapeHtml(node.version)} · ${escapeHtml(node.statusLabel)}</span>
+          <span class="mono-tag">${escapeHtml(node.sourcePapers.length)} 篇来源论文</span>
+        </div>
+        <div class="idea-node-title">${escapeHtml(node.title)}</div>
+        <div class="idea-node-sub">${escapeHtml(node.targetVenue)} · ${escapeHtml(node.createdAt)}</div>
+      </div>
+    `);
+  });
+  $('ideaTimelineList').innerHTML = timelineHtml.join('');
+
+  $('ideaTimelineList').querySelectorAll('[data-idea-node]').forEach((el) => {
+    el.addEventListener('click', () => {
+      appState.selectedIdeaId = el.dataset.ideaNode;
+      renderIdeaCenter();
+    });
+  });
+
+  renderSelectedIdeaDetail();
+}
+
+function renderSelectedIdeaDetail() {
+  const cat = appState.ideaCatalog;
+  const box = $('ideaDetailBox');
+  const idea = (cat?.timeline || []).find((n) => n.id === appState.selectedIdeaId);
+  if (!idea) {
+    box.innerHTML = '<div class="empty-hint">点击左侧任意历史或当前 Idea 节点查看完整演进详情。</div>';
+    return;
+  }
+
+  const pillCls =
+    idea.status === 'CURRENT' ? 'pill-keep' : idea.status === 'REJECTED' ? 'pill-crash' : 'pill-discard';
+
+  const papersHtml = (idea.sourcePapers || [])
+    .map((p) => {
+      registerPaperInLookup(p);
+      const uid = p.key || p.title;
+      return `
+      <div class="paper-card" onclick="window.__openPaperByUid(${escapeHtml(JSON.stringify(uid))})">
+        <div class="prov-badges">${renderPaperBadgesHtml(p)}</div>
+        <div class="paper-card-title">${escapeHtml(p.title)}</div>
+        <div class="paper-role-strip">
+          <strong>在本 Idea 中的作用 (${escapeHtml(p.roleInIdea || '核心参考')})：</strong>${escapeHtml(p.ideaNote || p.summary || '')}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--accent);font-weight:600;">
+          <span>🔍 点击查看论文完整启发 / 原文局限 / 我们的突破对比</span>
+          ${p.url ? `<a href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()">原文 ↗</a>` : ''}
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  const nextButtons = (idea.supersededBy || [])
+    .map((nextId) => {
+      const target = (cat?.timeline || []).find((x) => x.id === nextId);
+      const label = target ? `${target.version} (${target.targetVenue.split('（')[0]})` : nextId;
+      return `<button class="btn btn-secondary btn-sm" onclick="window.__selectIdeaNode(${escapeHtml(JSON.stringify(nextId))})">👉 点进查看升级后的 ${escapeHtml(label)}</button>`;
+    })
+    .join(' ');
+
+  box.innerHTML = `
+    <div class="idea-detail-head">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="pill ${pillCls}">${escapeHtml(idea.version)} · ${escapeHtml(idea.statusLabel)}</span>
+          <span class="mono-tag">${escapeHtml(idea.targetVenue)}</span>
+          <span class="mono-tag">${escapeHtml(idea.createdAt)}</span>
+        </div>
+        ${
+          idea.linkedTemplateId
+            ? `<button class="btn btn-primary btn-sm" onclick="window.__quickLaunch(${escapeHtml(JSON.stringify(idea.linkedTemplateId))})">🚀 用此 Idea 启动多智能体闭环实验</button>`
+            : ''
+        }
+      </div>
+      <h3>${escapeHtml(idea.title)}</h3>
+      <div class="muted" style="font-size:12.5px;">${escapeHtml(idea.oneLiner)}</div>
+      <div style="margin-top:6px;font-size:12px;"><strong>硬件实验床适配：</strong>${escapeHtml(idea.hardwareFit || '—')}</div>
+      ${idea.codeAnchor ? `<div class="muted mono" style="font-size:11.5px;margin-top:3px;">关联代码实现: ${escapeHtml(idea.codeAnchor)}</div>` : ''}
+    </div>
+
+    <div class="why-updated-box">
+      <h4>🔄 为什么从「${escapeHtml(idea.whyUpdated?.fromVersion || '上一阶段')}」更新演进到本版 Idea？</h4>
+      <div style="font-weight:700;margin-bottom:5px;">触发动因：${escapeHtml(idea.whyUpdated?.triggerTitle || '—')}</div>
+      <ul style="margin:4px 0 8px;padding-left:18px;font-size:12.5px;">
+        ${(idea.whyUpdated?.bottlenecksDiscovered || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+      </ul>
+      <div style="font-size:12.5px;"><strong>关键架构决策：</strong>${escapeHtml(idea.whyUpdated?.pivotDecision || '—')}</div>
+      <div class="muted" style="font-size:12px;margin-top:4px;"><strong>演进收益：</strong>${escapeHtml(idea.whyUpdated?.impactSummary || '—')}</div>
+    </div>
+
+    ${
+      idea.nextPivot
+        ? `
+    <div class="next-pivot-box">
+      <h4>⚠️ 为什么这版历史 Idea 后来又被「${escapeHtml(idea.nextPivot.toVersion)}」更新替代？</h4>
+      <div style="font-weight:700;margin-bottom:5px;">${escapeHtml(idea.nextPivot.reasonTitle)}</div>
+      <ul style="margin:4px 0 8px;padding-left:18px;font-size:12.5px;">
+        ${(idea.nextPivot.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join('')}
+      </ul>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">${nextButtons}</div>
+    </div>`
+        : ''
+    }
+
+    <div class="mechanism-box">
+      <h4>⚙️ 核心技术机制与设计要点</h4>
+      <div>${escapeHtml(idea.coreMechanism || '—')}</div>
+    </div>
+
+    <div>
+      <div class="card-header" style="margin-bottom:8px;">
+        <h4>📚 本版 Idea 的来源论文与顶会/大厂/名校溯源 (${idea.sourcePapers.length} 篇 · 点击卡片可看深度对比)</h4>
+      </div>
+      <div class="literature-grid">${papersHtml}</div>
+    </div>
+  `;
+}
+
+window.__selectIdeaNode = (ideaId) => {
+  appState.selectedIdeaId = ideaId;
+  renderIdeaCenter();
+};
+
+async function refreshLiteratureLibrary() {
+  const params = new URLSearchParams();
+  params.set('domain', $('litDomainFilter').value || 'ALL');
+  params.set('venue', $('litVenueFilter').value || 'ALL');
+  params.set('orgType', $('litOrgFilter').value || 'ALL');
+  if ($('litSearchInput').value.trim()) params.set('search', $('litSearchInput').value.trim());
+
+  const res = await api(`/api/literature?${params.toString()}`);
+  appState.literature = res.papers || [];
+  $('litCountBadge').textContent = `${appState.literature.length} 篇权威文献`;
+
+  if (!appState.literature.length) {
+    $('literatureGrid').innerHTML = '<div class="empty-hint" style="grid-column:1/-1;">当前筛选条件下暂无匹配论文，可点击右上角「🌐 联网扩展调研」实时检索 arXiv 与 GitHub。</div>';
+    return;
+  }
+
+  $('literatureGrid').innerHTML = appState.literature
+    .map((p) => {
+      registerPaperInLookup(p);
+      const uid = p.key || p.title;
+      return `
+      <div class="paper-card" onclick="window.__openPaperByUid(${escapeHtml(JSON.stringify(uid))})">
+        <div class="prov-badges">${renderPaperBadgesHtml(p)}</div>
+        <div class="paper-card-title">${escapeHtml(p.title)}</div>
+        <div class="muted" style="font-size:12px;">${escapeHtml((p.summary || '').slice(0, 130))}${(p.summary || '').length > 130 ? '…' : ''}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:4px;font-size:11px;color:var(--accent);font-weight:600;">
+          <span>🔍 点进查看启发与局限解剖</span>
+          ${p.url ? `<a href="${escapeHtml(p.url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()">${p.arxivId ? `arXiv:${escapeHtml(p.arxivId)}` : '原文'} ↗</a>` : '<span class="muted">经典专著</span>'}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function triggerLiveOnlineSurvey() {
+  const q = $('litSearchInput').value.trim() || 'streaming world action model test-time training robot policy';
+  $('litSearchInput').value = q;
+  const box = $('liveSurveyResultBox');
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="muted">🌐 正在实时请求 arXiv 与 GitHub 检索 "<strong>${escapeHtml(q)}</strong>"...</div>`;
+
+  try {
+    const res = await api('/api/literature/survey', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: q,
+        domain: $('litDomainFilter').value || 'ALL',
+        online: true,
+      }),
+    });
+    await refreshLiteratureLibrary();
+
+    if (!res.live || res.live.length === 0) {
+      box.innerHTML = `<div>联网调研状态: <span class="mono-tag">${escapeHtml(res.onlineStatus)}</span> (${res.durationMs}ms) — 本地权威库已匹配 <strong>${res.curatedCount}</strong> 篇（网络受限或无额外新条目）。</div>`;
+      return;
+    }
+
+    const liveCards = res.live
+      .map((item) => {
+        registerPaperInLookup(item);
+        const uid = item.key || item.title;
+        return `
+        <div class="paper-card" onclick="window.__openPaperByUid(${escapeHtml(JSON.stringify(uid))})">
+          <div class="prov-badges">${renderPaperBadgesHtml(item)}</div>
+          <div class="paper-card-title">${escapeHtml(item.title)}</div>
+          <div class="muted" style="font-size:11.5px;">${escapeHtml(item.summary || '')}</div>
+          ${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer" onclick="event.stopPropagation()" style="font-size:11px;">打开链接 ↗</a>` : ''}
+        </div>`;
+      })
+      .join('');
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+        <strong>🌐 实时联网调研新发现 (${res.live.length} 条 · 耗时 ${res.durationMs}ms)</strong>
+        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('liveSurveyResultBox').classList.add('hidden')">收起</button>
+      </div>
+      <div class="literature-grid">${liveCards}</div>
+    `;
+  } catch (err) {
+    box.innerHTML = `<div style="color:var(--crash);">联网调研请求失败: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+// ============================================================================
+// Run-Level Dynamic Idea Evolution (#tab-ideas)
+// ============================================================================
+
+async function refreshRunIdeas() {
+  if (!appState.activeRunId) return;
+  try {
+    const evo = await api(`/api/runs/${encodeURIComponent(appState.activeRunId)}/ideas`);
+    appState.runIdeas = evo;
+    const steps = evo.iterationIdeas || [];
+    $('tabIdeaBadge').textContent = steps.length;
+
+    if (appState.selectedRunIdeaIter === null && steps.length > 0) {
+      const champ = steps.find((s) => s.status === 'CURRENT_CHAMPION') || steps[steps.length - 1];
+      appState.selectedRunIdeaIter = champ.iteration;
+    }
+    renderRunIdeasTab();
+  } catch (err) {
+    console.warn('refreshRunIdeas warning:', err);
+  }
+}
+
+function renderRunIdeasTab() {
+  const evo = appState.runIdeas;
+  if (!evo) return;
+
+  const macro = (evo.activeMacroIdeas || [])[0];
+  $('runMacroIdeaBanner').innerHTML = macro
+    ? `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <span class="pill pill-keep">${escapeHtml(macro.version)} · 所属顶层研究 Idea</span>
+          <strong style="margin-left:6px;">${escapeHtml(macro.title)}</strong>
+          <span class="mono-tag" style="margin-left:6px;">${escapeHtml(macro.targetVenue)}</span>
+          <div class="muted" style="font-size:12px;margin-top:3px;">${escapeHtml(macro.oneLiner)}</div>
+        </div>
+        <button class="btn btn-idea btn-sm" onclick="window.__openIdeaCenter(${escapeHtml(JSON.stringify(macro.id))})">💡 查看该顶层 Idea 完整历史演进与 ${macro.sourcePapers.length} 篇顶会来源论文 →</button>
+      </div>`
+    : `<div class="muted">自定义研究运行 — 点击右侧可打开全局科研 Idea 与顶会论文库。</div>`;
+
+  const steps = evo.iterationIdeas || [];
+  const html = [];
+  steps.forEach((st, idx) => {
+    if (idx > 0 && st.whyUpdated?.triggerTitle) {
+      html.push(`
+        <div class="idea-pivot-connector">
+          <strong>⚡ 为什么更新假设：</strong>${escapeHtml(st.whyUpdated.triggerTitle)}
+        </div>
+      `);
+    }
+    const act = st.iteration === appState.selectedRunIdeaIter ? 'active' : '';
+    const pillCls =
+      st.status === 'CURRENT_CHAMPION'
+        ? 'pill-keep'
+        : st.ratchetDecision === 'KEEP' || st.ratchetDecision === 'BASELINE'
+          ? 'pill-info'
+          : 'pill-discard';
+    const statusText =
+      st.status === 'CURRENT_CHAMPION'
+        ? '🟢 当前最优 Idea'
+        : st.ratchetDecision === 'KEEP'
+          ? '历史已采纳阶梯'
+          : st.ratchetDecision === 'BASELINE'
+            ? '初始基线'
+            : `已回滚淘汰 (${st.ratchetDecision})`;
+
+    html.push(`
+      <div class="idea-node-card status-${escapeHtml(st.status)} ${act}" data-run-idea-iter="${st.iteration}">
+        <div class="idea-node-top">
+          <span class="pill ${pillCls}">${escapeHtml(st.version)} · ${escapeHtml(statusText)}</span>
+          ${st.autoRepaired ? '<span class="pill pill-info">🛠️ 自愈修复</span>' : ''}
+        </div>
+        <div class="idea-node-title">${escapeHtml(st.title)}</div>
+        <div class="idea-node-sub mono">${escapeHtml(st.metricName)}: ${escapeHtml(st.deltaText)}</div>
+      </div>
+    `);
+  });
+  $('runIdeaStepsList').innerHTML = html.join('');
+
+  $('runIdeaStepsList').querySelectorAll('[data-run-idea-iter]').forEach((el) => {
+    el.addEventListener('click', () => {
+      appState.selectedRunIdeaIter = Number(el.dataset.runIdeaIter);
+      renderRunIdeasTab();
+    });
+  });
+
+  renderSelectedRunIdeaStep();
+}
+
+function renderSelectedRunIdeaStep() {
+  const evo = appState.runIdeas;
+  const box = $('runIdeaStepDetail');
+  const st = (evo?.iterationIdeas || []).find((x) => x.iteration === appState.selectedRunIdeaIter);
+  if (!st) {
+    box.innerHTML = '<div class="empty-hint">点击左侧轮次节点查看假设更新原因与来源论文。</div>';
+    return;
+  }
+
+  const papersHtml = (st.sourcePapers || [])
+    .map((p) => {
+      registerPaperInLookup(p);
+      const uid = p.key || p.title;
+      return `
+      <div class="paper-card" onclick="window.__openPaperByUid(${escapeHtml(JSON.stringify(uid))})">
+        <div class="prov-badges">${renderPaperBadgesHtml(p)}</div>
+        <div class="paper-card-title">${escapeHtml(p.title)}</div>
+        <div class="muted" style="font-size:11.5px;">${escapeHtml(p.summary || '')}</div>
+      </div>`;
+    })
+    .join('');
+
+  box.innerHTML = `
+    <div class="idea-detail-head">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="pill ${statusPillClass(st.ratchetDecision)}">${escapeHtml(st.version)} · ${escapeHtml(st.ratchetDecision)}</span>
+          <span class="mono-tag">${escapeHtml(st.metricName)}: ${escapeHtml(st.deltaText)}</span>
+          ${st.gitCommitSha ? `<span class="mono-tag">git: ${escapeHtml(st.gitCommitSha.slice(0, 7))}</span>` : ''}
+        </div>
+        ${
+          st.iteration > 0
+            ? `<button class="btn btn-secondary btn-sm" onclick="window.__jumpToIter(${st.iteration})">🔬 查看本轮代码 Patch Diff</button>`
+            : ''
+        }
+      </div>
+      <h3>${escapeHtml(st.title)}</h3>
+      <div class="muted" style="font-size:12.5px;">${escapeHtml(st.oneLiner || '')}</div>
+    </div>
+
+    <div class="why-updated-box">
+      <h4>🔄 为什么多智能体在本轮更新提出了这个假设 Idea？</h4>
+      <div><strong>承接自：</strong>${escapeHtml(st.whyUpdated?.fromVersion || '—')}</div>
+      <div style="margin-top:4px;"><strong>触发原因：</strong>${escapeHtml(st.whyUpdated?.triggerTitle || '—')}</div>
+      ${st.whyUpdated?.diagnosisSummary ? `<div style="margin-top:4px;"><strong>诊断专家证据：</strong>${escapeHtml(st.whyUpdated.diagnosisSummary)}</div>` : ''}
+      ${
+        st.whyUpdated?.bottlenecks?.length
+          ? `<ul style="margin:5px 0;padding-left:18px;font-size:12px;">${st.whyUpdated.bottlenecks.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+          : ''
+      }
+      ${
+        st.critiqueSummary?.autoRepaired
+          ? `<div style="margin-top:6px;color:var(--keep);"><strong>🛡️ 风控官前置拦截与闭环自愈修正：</strong>${escapeHtml(st.critiqueSummary.repairNote || st.critiqueSummary.summary)}</div>`
+          : ''
+      }
+    </div>
+
+    <div class="mechanism-box">
+      <h4>📊 实验验证结论与对下一轮 Idea 的反馈</h4>
+      <div>${escapeHtml(st.outcomeReason || '—')}</div>
+      <div class="muted" style="margin-top:5px;"><strong>驱动下一轮方向：</strong>${escapeHtml(st.nextFocus || '—')}</div>
+    </div>
+
+    ${
+      st.iteration > 0
+        ? `
+    <div>
+      <h4 style="margin:0 0 8px;font-size:13px;">📚 本轮调研引用的来源论文（顶会 · 大厂 · 名校 · 实验室标识，点击查看深度溯源）</h4>
+      <div class="literature-grid">${papersHtml || '<div class="muted">本轮无外部文献记录</div>'}</div>
+    </div>`
+        : ''
+    }
+  `;
+}
+
+function bindIdeaCenterEvents() {
+  $('btnIdeaCenter').addEventListener('click', () => openIdeaCenter());
+  $('btnBackToDashboard').addEventListener('click', closeIdeaCenterToRun);
+
+  document.querySelectorAll('[data-idea-track]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      appState.ideaTrackFilter = btn.dataset.ideaTrack;
+      document.querySelectorAll('[data-idea-track]').forEach((b) => b.classList.toggle('active', b === btn));
+      await openIdeaCenter();
+    });
+  });
+
+  ['litDomainFilter', 'litVenueFilter', 'litOrgFilter'].forEach((id) => {
+    $(id).addEventListener('change', refreshLiteratureLibrary);
+  });
+  let litTimer = null;
+  $('litSearchInput').addEventListener('input', () => {
+    clearTimeout(litTimer);
+    litTimer = setTimeout(refreshLiteratureLibrary, 160);
+  });
+  $('btnLiveSurvey').addEventListener('click', triggerLiveOnlineSurvey);
+
+  const closePaper = () => $('paperDetailModal').classList.add('hidden');
+  $('btnClosePaperModal').addEventListener('click', closePaper);
+  $('paperBackdrop').addEventListener('click', closePaper);
+}
 
 init().catch((err) => console.error('Dashboard init failed:', err));
 

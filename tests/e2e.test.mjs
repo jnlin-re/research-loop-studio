@@ -322,6 +322,47 @@ async function runTests() {
       assert.ok(d.facts.keep >= 5, 'Track A must keep >= 5 improvements');
     }
 
+    console.log('9. Verifying Idea Evolution, Literature Provenance (Venue / Big-Tech / Top-Univ / Lab) & DOM IDs...');
+    const ideasRes = await (await fetch(`${baseUrl}/api/ideas`)).json();
+    assert.ok(ideasRes.currentIdeas.length >= 4, 'Should expose >=4 current active ideas');
+    assert.ok(ideasRes.historicalIdeas.length >= 4, 'Should expose >=4 historical / pivoted ideas (v1.0..v2.1)');
+    for (const node of ideasRes.timeline) {
+      assert.ok(node.whyUpdated && node.whyUpdated.triggerTitle, `Idea ${node.id} must explain whyUpdated`);
+      assert.ok(Array.isArray(node.sourcePapers) && node.sourcePapers.length >= 3, `Idea ${node.id} must link >=3 source papers`);
+      for (const sp of node.sourcePapers) {
+        assert.ok(sp.venue && sp.venue.badge, `Paper ${sp.key || sp.title} must carry venue badge`);
+        assert.ok(Array.isArray(sp.institutions) && sp.institutions.length >= 1, `Paper ${sp.key || sp.title} must carry institution tags`);
+      }
+    }
+    const v11 = await (await fetch(`${baseUrl}/api/ideas/idea-v1.1-addon-stacking`)).json();
+    assert.equal(v11.idea.nextPivot.toVersion, 'v2.0', 'Historical v1.1 must explain pivot to v2.0 state folding');
+
+    const bigTechLit = await (await fetch(`${baseUrl}/api/literature?orgType=big-tech`)).json();
+    const univLit = await (await fetch(`${baseUrl}/api/literature?orgType=university`)).json();
+    const labLit = await (await fetch(`${baseUrl}/api/literature?orgType=lab`)).json();
+    const icmlLit = await (await fetch(`${baseUrl}/api/literature?venue=ICML`)).json();
+    assert.ok(bigTechLit.count >= 8, `Expected >=8 big-tech papers, got ${bigTechLit.count}`);
+    assert.ok(univLit.count >= 12, `Expected >=12 top-university papers, got ${univLit.count}`);
+    assert.ok(labLit.count >= 10, `Expected >=10 famous-lab papers, got ${labLit.count}`);
+    assert.ok(icmlLit.count >= 4, `Expected >=4 ICML papers, got ${icmlLit.count}`);
+
+    const runIdeas = await (await fetch(`${baseUrl}/api/runs/${aRunId}/ideas`)).json();
+    assert.equal(runIdeas.iterationIdeas.length, 8, 'Track A run ideas should include Iter #0 baseline + 7 iterations');
+    assert.ok(runIdeas.iterationIdeas.some((s) => s.status === 'CURRENT_CHAMPION'), 'Run ideas must identify CURRENT_CHAMPION');
+    assert.ok(
+      runIdeas.iterationIdeas[1].sourcePapers.every((p) => p.venue?.badge && Array.isArray(p.institutions)),
+      'Per-iteration run papers must carry hydrated venue and institution badges',
+    );
+
+    // Frontend DOM ID integrity check across index.html & app.js
+    const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, 'public', 'index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(PROJECT_ROOT, 'public', 'app.js'), 'utf8');
+    const htmlIds = new Set([...indexHtml.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+    const jsIds = [...new Set([...appJs.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]))];
+    const missingIds = jsIds.filter((id) => !htmlIds.has(id));
+    assert.deepEqual(missingIds, [], `Missing DOM IDs in index.html: ${missingIds.join(', ')}`);
+    console.log(`   Idea Center & Provenance verified: ${ideasRes.timeline.length} ideas, ${bigTechLit.count} big-tech / ${univLit.count} univ / ${labLit.count} lab papers, ${jsIds.length}/${jsIds.length} DOM IDs matched.`);
+
     console.log('\nALL E2E TESTS PASSED SUCCESSFULLY!');
     console.log(JSON.stringify({
       ml: {
