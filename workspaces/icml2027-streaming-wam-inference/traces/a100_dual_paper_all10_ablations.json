@@ -1,0 +1,247 @@
+{
+  "benchmark": "DualPaper_All10_LIBERO10_Pareto_SE3Noise_ComponentAblation_ACLHeatmap",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "dual-paper-all10-ablations",
+      "pid": 2650151,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T11:30:31Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "runtime_sec": 44.85,
+  "tasks_covered": 9,
+  "episodes_evaluated": 17,
+  "track1_pareto_K": {
+    "K=4": {
+      "cos_all": 0.9002,
+      "cos_active": 0.8905,
+      "cos_static": 0.9123,
+      "mse_all": 0.1635,
+      "slots": 4.0,
+      "ret_ms": 0.1698
+    },
+    "K=8": {
+      "cos_all": 0.8926,
+      "cos_active": 0.8783,
+      "cos_static": 0.9183,
+      "mse_all": 0.1768,
+      "slots": 8.0,
+      "ret_ms": 0.1705
+    },
+    "K=16": {
+      "cos_all": 0.8867,
+      "cos_active": 0.8683,
+      "cos_static": 0.9223,
+      "mse_all": 0.1846,
+      "slots": 16.0,
+      "ret_ms": 0.1737
+    },
+    "K=32": {
+      "cos_all": 0.8743,
+      "cos_active": 0.85,
+      "cos_static": 0.9265,
+      "mse_all": 0.2022,
+      "slots": 32.0,
+      "ret_ms": 0.1816
+    },
+    "K=64": {
+      "cos_all": 0.8826,
+      "cos_active": 0.8634,
+      "cos_static": 0.9222,
+      "mse_all": 0.1924,
+      "slots": 61.3529,
+      "ret_ms": 0.1889
+    },
+    "WorldMem_Unbounded": {
+      "cos_all": 0.7747,
+      "cos_active": 0.7028,
+      "cos_static": 0.9406,
+      "mse_all": 0.3563,
+      "slots": 70.0,
+      "ret_ms": 0.1904
+    }
+  },
+  "track1_se3_pose_noise": {
+    "noise_0.00_0deg": {
+      "cos_all": 0.8867,
+      "cos_active": 0.8683,
+      "cos_static": 0.9223,
+      "mse_all": 0.1846,
+      "slots": 16.0,
+      "ret_ms": 0.1747
+    },
+    "noise_0.02_1deg": {
+      "cos_all": 0.8816,
+      "cos_active": 0.8621,
+      "cos_static": 0.9237,
+      "mse_all": 0.1882,
+      "slots": 16.0,
+      "ret_ms": 0.1742
+    },
+    "noise_0.06_3deg": {
+      "cos_all": 0.8796,
+      "cos_active": 0.8596,
+      "cos_static": 0.9223,
+      "mse_all": 0.1901,
+      "slots": 16.0,
+      "ret_ms": 0.1738
+    },
+    "noise_0.12_6deg": {
+      "cos_all": 0.8771,
+      "cos_active": 0.857,
+      "cos_static": 0.9238,
+      "mse_all": 0.1968,
+      "slots": 16.0,
+      "ret_ms": 0.1747
+    }
+  },
+  "track1_component_ablation": {
+    "full_v4_1": {
+      "cos_all": 0.8867,
+      "cos_active": 0.8683,
+      "cos_static": 0.9223,
+      "mse_all": 0.1846,
+      "slots": 16.0,
+      "ret_ms": 0.1743
+    },
+    "wo_epistemic_gate": {
+      "cos_all": 0.8668,
+      "cos_active": 0.8401,
+      "cos_static": 0.9206,
+      "mse_all": 0.2144,
+      "slots": 16.0,
+      "ret_ms": 0.1737
+    },
+    "wo_patch_selective_global_flush": {
+      "cos_all": 0.904,
+      "cos_active": 0.9007,
+      "cos_static": 0.8978,
+      "mse_all": 0.1563,
+      "slots": 16.0,
+      "ret_ms": 0.1739
+    },
+    "wo_pose_diversity_fifo": {
+      "cos_all": 0.9136,
+      "cos_active": 0.9286,
+      "cos_static": 0.8763,
+      "mse_all": 0.1484,
+      "slots": 16.0,
+      "ret_ms": 0.1741
+    }
+  },
+  "track2_acl_diagnostics": {
+    "boundary_error_pct_all10_tasks": {
+      "fixed_midpoint": 9.8,
+      "visual_goal_cosine_gate_killer_baseline": 5.19,
+      "v3_3_physical_surprise_gate": 8.02
+    },
+    "acl_figure1_token_heatmap": {
+      "sentence": "turn on the stove and put the moka pot on it",
+      "tokens": [
+        "turn",
+        "on",
+        "the",
+        "stove",
+        "and",
+        "put",
+        "the",
+        "mo",
+        "ka",
+        "pot",
+        "on",
+        "it",
+        "</s>"
+      ],
+      "t5_coref_affinity_r": [
+        0.905,
+        0.082,
+        0.06,
+        0.179,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "static_t5_s2_pct": [
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        8.33,
+        0.0
+      ],
+      "v3_2_uniform_s2_pct": [
+        0.07,
+        0.07,
+        0.07,
+        0.07,
+        12.47,
+        12.47,
+        12.47,
+        12.47,
+        12.47,
+        12.47,
+        12.47,
+        12.47,
+        0.0
+      ],
+      "v3_3_phase1_s1_pct": [
+        19.27,
+        19.27,
+        19.27,
+        19.27,
+        19.27,
+        0.52,
+        0.52,
+        0.52,
+        0.52,
+        0.52,
+        0.52,
+        0.52,
+        0.0
+      ],
+      "v3_3_phase2_s2_pct": [
+        2.75,
+        0.04,
+        0.03,
+        0.06,
+        4.24,
+        13.27,
+        13.27,
+        13.27,
+        13.27,
+        13.27,
+        13.27,
+        13.27,
+        0.0
+      ]
+    }
+  }
+}

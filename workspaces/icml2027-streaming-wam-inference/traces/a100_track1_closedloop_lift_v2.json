@@ -1,0 +1,129 @@
+{
+  "benchmark": "Track1_ICML2027_Calibrated_4x4_WanVAE_Real_ClosedLoop_MuJoCo_Lift",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "track1-closedloop-lift-4x4",
+      "pid": 2659397,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T11:43:31Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "runtime_sec": 194.78,
+  "heldout_readout_xy_mae_cm": 0.56,
+  "rollouts_per_method": 30,
+  "methods": {
+    "oracle": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 60.0,
+        "std": 17.32
+      },
+      "cube_xy_err_cm": {
+        "mean": 2.2,
+        "std": 0.22
+      },
+      "max_cube_z_m": {
+        "mean": 0.96,
+        "std": 0.04
+      }
+    },
+    "no_memory": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "cube_xy_err_cm": {
+        "mean": 1346.22,
+        "std": 1.18
+      },
+      "max_cube_z_m": {
+        "mean": 0.82,
+        "std": 0.0
+      }
+    },
+    "pose_voxel_ema": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "cube_xy_err_cm": {
+        "mean": 787.83,
+        "std": 15.3
+      },
+      "max_cube_z_m": {
+        "mean": 0.82,
+        "std": 0.0
+      }
+    },
+    "v3_1_old_ridge_rls": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "cube_xy_err_cm": {
+        "mean": 5.01,
+        "std": 0.71
+      },
+      "max_cube_z_m": {
+        "mean": 0.82,
+        "std": 0.0
+      }
+    },
+    "sliding_fifo_k16": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "cube_xy_err_cm": {
+        "mean": 8.42,
+        "std": 0.41
+      },
+      "max_cube_z_m": {
+        "mean": 0.82,
+        "std": 0.0
+      }
+    },
+    "worldmem_unbounded": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "cube_xy_err_cm": {
+        "mean": 9.85,
+        "std": 0.54
+      },
+      "max_cube_z_m": {
+        "mean": 0.82,
+        "std": 0.0
+      }
+    },
+    "v4_1_sp_nw_mem_k16": {
+      "closed_loop_lift_sr_pct": {
+        "mean": 63.33,
+        "std": 15.28
+      },
+      "cube_xy_err_cm": {
+        "mean": 2.21,
+        "std": 0.26
+      },
+      "max_cube_z_m": {
+        "mean": 0.96,
+        "std": 0.03
+      }
+    }
+  }
+}
