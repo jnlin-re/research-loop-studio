@@ -23,6 +23,7 @@ import {
   getIdeaCatalog,
 } from './src/engine/ideaCatalog.mjs';
 import { evaluateIdeaTaste, loadTasteSkillSpec } from './src/engine/tasteSkill.mjs';
+import { getBenchmarkDashboardData } from './src/engine/benchmarkRegistry.mjs';
 import { ResearchAgentClient } from './src/engine/llmClient.mjs';
 import { surveyLiterature } from './src/engine/researchTools.mjs';
 
@@ -279,6 +280,9 @@ export function createServer() {
       // ---------------- Research Idea Evolution, Taste Sub-Agent & Literature Provenance ----------------
       if (pathname === '/api/taste/skill' && method === 'GET') {
         return sendJson(res, 200, loadTasteSkillSpec());
+      }
+      if (pathname === '/api/benchmarks' && method === 'GET') {
+        return sendJson(res, 200, getBenchmarkDashboardData());
       }
       if (pathname === '/api/ideas' && method === 'GET') {
         const track = parsedUrl.searchParams.get('track') || 'ALL';

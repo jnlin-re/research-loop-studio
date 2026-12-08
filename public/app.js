@@ -2357,5 +2357,132 @@ window.__deleteCustomIdea = async (ideaId) => {
   }
 };
 
-init().catch((err) => console.error('Dashboard init failed:', err));
+async function loadAndRenderBenchmarkDashboard() {
+  const badge = $('benchmarkBadge');
+  const chartBox = $('benchmarkPluginChart');
+  const tableBox = $('benchmarkOfficialTable');
+  const sacBox = $('benchmarkSacrificeBox');
+  if (!chartBox || !tableBox || !sacBox) return;
+
+  try {
+    const data = await api('/api/benchmarks');
+    if (badge) {
+      badge.textContent = data.hasFull30LayerWanDit
+        ? '已实测直插 30 层 1.42B Wan2.1-T2V-1.3B 主干 + LIBERO/MuJoCo'
+        : '真实 node106 A100 实测 + 官方 LIBERO/CALVIN 榜单';
+    }
+
+    // 1. Grouped Before vs Strong-Base vs Base+Ours Plug-in Comparison Bar Chart
+    const comps = data.pluginComparisons || [];
+    chartBox.innerHTML = comps.length
+      ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;">` +
+        comps
+          .map((c) => {
+            const pBase = Math.max(2, Math.min(100, (c.baseValue / c.maxScale) * 100));
+            const pStrong = Math.max(2, Math.min(100, (c.strongBaseValue / c.maxScale) * 100));
+            const pOurs = Math.max(2, Math.min(100, (c.oursValue / c.maxScale) * 100));
+            return `
+            <div style="border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                <span style="font-weight:700;font-size:12.5px;">${escapeHtml(c.dataset)}</span>
+                <span class="pill pill-keep" style="font-size:10px;">${escapeHtml(c.track)}</span>
+              </div>
+              <div class="muted" style="font-size:11px;margin-bottom:8px;">${escapeHtml(c.metricLabel)} · ${escapeHtml(c.realBackbone)}</div>
+              <div style="display:flex;flex-direction:column;gap:6px;font-size:11.5px;">
+                <div>
+                  <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                    <span class="muted">原版基线：${escapeHtml(c.baseName)}</span>
+                    <strong style="font-family:var(--font-mono);">${c.baseValue}${escapeHtml(c.unit)}</strong>
+                  </div>
+                  <div style="height:10px;background:var(--surface-2);border-radius:4px;overflow:hidden;">
+                    <div style="width:${pBase}%;height:100%;background:#94a3b8;"></div>
+                  </div>
+                </div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                    <span class="muted">强对照：${escapeHtml(c.strongBaseName)}</span>
+                    <strong style="font-family:var(--font-mono);">${c.strongBaseValue}${escapeHtml(c.unit)}</strong>
+                  </div>
+                  <div style="height:10px;background:var(--surface-2);border-radius:4px;overflow:hidden;">
+                    <div style="width:${pStrong}%;height:100%;background:#f59e0b;"></div>
+                  </div>
+                </div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                    <span style="color:var(--accent);font-weight:700;">装上我们：${escapeHtml(c.oursName)}</span>
+                    <strong style="font-family:var(--font-mono);color:var(--accent);">${c.oursValue}${escapeHtml(c.unit)} (${escapeHtml(c.gainVsBase)})</strong>
+                  </div>
+                  <div style="height:12px;background:var(--surface-2);border-radius:4px;overflow:hidden;">
+                    <div style="width:${pOurs}%;height:100%;background:var(--accent);"></div>
+                  </div>
+                </div>
+              </div>
+              <div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--border);font-size:11px;color:var(--text-muted);">
+                <strong>相对强基线：</strong>${escapeHtml(c.gainVsStrong)}<br/>
+                <strong>⚠️ 代价/牺牲：</strong>${escapeHtml(c.sacrifice)}
+              </div>
+            </div>`;
+          })
+          .join('') +
+        `</div>`
+      : '<div class="empty-hint">暂无插装对比实测记录。</div>';
+
+    // 2. Official Top-Venue Published LIBERO & CALVIN Leaderboard (with explicit provenance!)
+    const liberoRows = (data.officialLibero || [])
+      .map(
+        (r) => `
+        <tr>
+          <td><strong>${escapeHtml(r.model)}</strong></td>
+          <td><span class="mono-tag">${escapeHtml(r.venue)}</span></td>
+          <td>${r.spatial.toFixed(1)}%</td>
+          <td>${r.object.toFixed(1)}%</td>
+          <td>${r.goal.toFixed(1)}%</td>
+          <td><strong>${r.long10.toFixed(1)}%</strong></td>
+          <td><strong style="color:var(--accent);">${r.avg.toFixed(2)}%</strong></td>
+          <td class="muted" style="font-size:11px;">${escapeHtml(r.source)}</td>
+        </tr>`,
+      )
+      .join('');
+
+    const calvinItems = (data.officialCalvin || [])
+      .map(
+        (c) => `<span class="mono-tag" style="margin-right:6px;">${escapeHtml(c.model)} (${escapeHtml(c.venue)}): <strong>Avg. Len. = ${c.avgLen} / 5.0</strong></span>`,
+      )
+      .join('');
+
+    tableBox.innerHTML = `
+      <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;">🏆 顶会官方论文公开榜单参考（LIBERO 四套件官方数字 · 严格区分于上方本机插装增益）</div>
+      <div class="tsv-wrap">
+        <table class="tsv-table">
+          <thead>
+            <tr>
+              <th>官方模型</th><th>发表顶会</th><th>Spatial</th><th>Object</th><th>Goal</th><th>Long-10</th><th>Average</th><th>出处</th>
+            </tr>
+          </thead>
+          <tbody>${liberoRows}</tbody>
+        </table>
+      </div>
+      <div style="margin-top:8px;font-size:11.5px;"><strong>CALVIN (ABC→D 1000×5 链) 官方标杆：</strong> ${calvinItems}</div>
+    `;
+
+    // 3. Honest Sacrifices & Limitations Box
+    const sacItems = (data.honestSacrifices || [])
+      .map(
+        (s) => `<li style="margin-bottom:4px;"><strong>${escapeHtml(s.category)}：</strong>${escapeHtml(s.detail)}</li>`,
+      )
+      .join('');
+    sacBox.innerHTML = `
+      <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-2);font-size:11.8px;">
+        <div style="font-weight:700;margin-bottom:5px;">⚖️ 诚实代价与牺牲评估（装上后牺牲了什么 &amp; 距官方 SOTA 终稿差距）</div>
+        <ul style="margin:0 0 0 18px;padding:0;">${sacItems}</ul>
+      </div>
+    `;
+  } catch (err) {
+    chartBox.innerHTML = `<div class="empty-hint">加载基准对比仪表盘失败: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+init()
+  .then(() => loadAndRenderBenchmarkDashboard())
+  .catch((err) => console.error('Dashboard init failed:', err));
 

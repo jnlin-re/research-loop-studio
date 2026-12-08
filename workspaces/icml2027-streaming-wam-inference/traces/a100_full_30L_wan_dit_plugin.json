@@ -1,0 +1,236 @@
+{
+  "benchmark": "Full_30Layer_1_42B_Wan2_1_DiT_EndToEnd_Plugin_A100",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "full-30L-wan21-1_3b-dit-plugin",
+      "pid": 2698231,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T12:52:30Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "temp_second_gpu_active": false,
+  "runtime_sec": 67.58,
+  "peak_gpu_vram_gib": 3.414,
+  "backbone_dit": {
+    "model_class": "WanTransformer3DModel (Official Alibaba Wan2.1-T2V-1.3B)",
+    "num_layers": 30,
+    "hidden_dim": 1536,
+    "num_heads": 12,
+    "params_billions": 1.419,
+    "missing_keys_count": 0,
+    "unexpected_keys_count": 0,
+    "load_sec": 7.31,
+    "dit_vram_gib": 2.645
+  },
+  "part_a_track1_blocks14_memory": {
+    "hooked_layer": "WanTransformer3DModel.blocks[14] (1536-dim, 64 spatial tokens, 30L 1.42B Video DiT)",
+    "worldmem_avg_slots": 86.0,
+    "v4_1_bounded_slots": 16.0,
+    "methods": {
+      "no_memory": {
+        "dit14_cos_all": {
+          "mean": 0.7359,
+          "std": 0.0217
+        },
+        "dit14_cos_active": {
+          "mean": 0.6929,
+          "std": 0.0419
+        },
+        "dit14_cos_static": {
+          "mean": 0.7541,
+          "std": 0.022
+        },
+        "dit30_vpred_mse": {
+          "mean": 0.6106,
+          "std": 0.0902
+        },
+        "e2e_video_psnr_db": {
+          "mean": 11.6145,
+          "std": 2.9676
+        },
+        "dit_fwd_ms": {
+          "mean": 24.1066,
+          "std": 0.1173
+        }
+      },
+      "pose_voxel_ema": {
+        "dit14_cos_all": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dit14_cos_active": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dit14_cos_static": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "dit30_vpred_mse": {
+          "mean": 1.2532,
+          "std": 0.087
+        },
+        "e2e_video_psnr_db": {
+          "mean": 10.0707,
+          "std": 1.7219
+        },
+        "dit_fwd_ms": {
+          "mean": 24.389,
+          "std": 0.0873
+        }
+      },
+      "v3_1_old_ridge_rls": {
+        "dit14_cos_all": {
+          "mean": 0.2074,
+          "std": 0.0492
+        },
+        "dit14_cos_active": {
+          "mean": 0.2138,
+          "std": 0.0438
+        },
+        "dit14_cos_static": {
+          "mean": 0.2036,
+          "std": 0.0534
+        },
+        "dit30_vpred_mse": {
+          "mean": 1.2264,
+          "std": 0.0844
+        },
+        "e2e_video_psnr_db": {
+          "mean": 9.9899,
+          "std": 1.8639
+        },
+        "dit_fwd_ms": {
+          "mean": 24.7345,
+          "std": 0.095
+        }
+      },
+      "sliding_fifo_k16": {
+        "dit14_cos_all": {
+          "mean": 0.9071,
+          "std": 0.0095
+        },
+        "dit14_cos_active": {
+          "mean": 0.8879,
+          "std": 0.0336
+        },
+        "dit14_cos_static": {
+          "mean": 0.9148,
+          "std": 0.0093
+        },
+        "dit30_vpred_mse": {
+          "mean": 0.3031,
+          "std": 0.0412
+        },
+        "e2e_video_psnr_db": {
+          "mean": 12.7752,
+          "std": 1.9379
+        },
+        "dit_fwd_ms": {
+          "mean": 25.0745,
+          "std": 1.666
+        }
+      },
+      "worldmem_unbounded": {
+        "dit14_cos_all": {
+          "mean": 0.9086,
+          "std": 0.0113
+        },
+        "dit14_cos_active": {
+          "mean": 0.8754,
+          "std": 0.0243
+        },
+        "dit14_cos_static": {
+          "mean": 0.9224,
+          "std": 0.0108
+        },
+        "dit30_vpred_mse": {
+          "mean": 0.2912,
+          "std": 0.0482
+        },
+        "e2e_video_psnr_db": {
+          "mean": 13.1372,
+          "std": 2.1318
+        },
+        "dit_fwd_ms": {
+          "mean": 24.5826,
+          "std": 0.0648
+        }
+      },
+      "v4_1_sp_nw_mem_k16": {
+        "dit14_cos_all": {
+          "mean": 0.9112,
+          "std": 0.009
+        },
+        "dit14_cos_active": {
+          "mean": 0.9039,
+          "std": 0.0344
+        },
+        "dit14_cos_static": {
+          "mean": 0.9136,
+          "std": 0.006
+        },
+        "dit30_vpred_mse": {
+          "mean": 0.2663,
+          "std": 0.0309
+        },
+        "e2e_video_psnr_db": {
+          "mean": 13.0289,
+          "std": 1.9532
+        },
+        "dit_fwd_ms": {
+          "mean": 24.8023,
+          "std": 0.0943
+        }
+      }
+    }
+  },
+  "part_b_track2_all30_attn2_discourse": {
+    "hooked_layers": "ALL 30 layers WanTransformer3DModel.blocks[0..29].attn2 (12 heads x 128d)",
+    "methods": {
+      "static_wan_t5": {
+        "ghost_pct": 32.8544,
+        "v_cos_to_oracle_s2": 0.9782,
+        "v_mse_to_oracle_s2": 0.0369,
+        "temporal_ghost_pct": 30.9996,
+        "temporal_v_cos": 0.9724
+      },
+      "v3_2_uniform_l2r": {
+        "ghost_pct": 21.5091,
+        "v_cos_to_oracle_s2": 0.973,
+        "v_mse_to_oracle_s2": 0.0455,
+        "temporal_ghost_pct": 53.425,
+        "temporal_v_cos": 0.9705
+      },
+      "v3_3_raw_t5": {
+        "ghost_pct": 1.5479,
+        "v_cos_to_oracle_s2": 0.9782,
+        "v_mse_to_oracle_s2": 0.0369,
+        "temporal_ghost_pct": 1.5377,
+        "temporal_v_cos": 0.9814
+      },
+      "v3_4_sink_debiased": {
+        "ghost_pct": 0.3853,
+        "v_cos_to_oracle_s2": 0.978,
+        "v_mse_to_oracle_s2": 0.0371,
+        "temporal_ghost_pct": 0.1303,
+        "temporal_v_cos": 0.9819
+      }
+    }
+  }
+}

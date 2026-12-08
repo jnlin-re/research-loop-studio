@@ -81,6 +81,17 @@
             <button class="btn btn-primary" onclick="window.__quickLaunch('icml2027-streaming-wam-inference')">🚀 运行 ICML 2027 流式 WAM 闭环实验</button>
             <button class="btn btn-secondary" onclick="window.__quickLaunch('icdcs2027-edge-cloud-wam')">🌐 运行 ICDCS 2027 边云协同实验</button>
           </div>
+
+          <!-- Official Top-Venue Benchmark Leaderboard & Real A100 Plug-in Before/After Chart -->
+          <div class="card" style="margin-top:16px;text-align:left;">
+            <div class="card-header">
+              <h3>📊 顶会官方数据集基准 &amp; 装上我们的模块前后对比图（含真实代价/牺牲清单）</h3>
+              <span id="benchmarkBadge" class="mono-tag">加载中...</span>
+            </div>
+            <div id="benchmarkPluginChart" style="margin-bottom:14px;"></div>
+            <div id="benchmarkOfficialTable" style="margin-bottom:12px;"></div>
+            <div id="benchmarkSacrificeBox"></div>
+          </div>
         </section>
 
         <!-- Global Idea Evolution & Literature Provenance Center -->
