@@ -1,0 +1,237 @@
+{
+  "benchmark": "Top-Venue Multi-Seed Real LIBERO-10 + Official Pretrained Wan 3D Video VAE + Exact Wan2.2-TI2V-5B Scaling",
+  "single_gpu_quota_guard": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "autoresearch-wan22-libero-topvenue",
+      "pid": 2569199,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-08T09:29:34Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "real_pretrained_vae": {
+    "class": "AutoencoderKLWan (Official Alibaba Wan 3D Causal Video VAE safetensors)",
+    "params_million": 126.89,
+    "load_sec": 0.25
+  },
+  "libero10_multiseed_eval": {
+    "num_seeds": 5,
+    "num_real_episodes": 6,
+    "total_evaluated_frames": 824,
+    "sample_instructions": [
+      "turn on the stove and put the moka pot on it",
+      "put both the alphabet soup and the cream cheese box in the basket",
+      "put both moka pots on the stove",
+      "put the white mug on the plate and put the chocolate pudding to the right of the plate"
+    ],
+    "icml_protocol_table": {
+      "no_memory": {
+        "post_disp_cos": {
+          "mean": 0.8186,
+          "std": 0.0067
+        },
+        "post_disp_mse": {
+          "mean": 0.2349,
+          "std": 0.0018
+        },
+        "post_disp_psnr_db": {
+          "mean": 21.5228,
+          "std": 0.0653
+        },
+        "action_l1": {
+          "mean": 0.1621,
+          "std": 0.001
+        },
+        "sr1_pct": {
+          "mean": 13.3333,
+          "std": 6.6667
+        },
+        "sr2_post_disp_pct": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "chained_avg_len": {
+          "mean": 0.1333,
+          "std": 0.0667
+        }
+      },
+      "pose_voxel_ema": {
+        "post_disp_cos": {
+          "mean": 0.0283,
+          "std": 0.0634
+        },
+        "post_disp_mse": {
+          "mean": 0.4623,
+          "std": 0.027
+        },
+        "post_disp_psnr_db": {
+          "mean": 18.5461,
+          "std": 0.3478
+        },
+        "action_l1": {
+          "mean": 0.1653,
+          "std": 0.005
+        },
+        "sr1_pct": {
+          "mean": 56.6667,
+          "std": 16.9967
+        },
+        "sr2_post_disp_pct": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "chained_avg_len": {
+          "mean": 0.5667,
+          "std": 0.17
+        }
+      },
+      "v30a_fixed_rls": {
+        "post_disp_cos": {
+          "mean": 0.9222,
+          "std": 0.0044
+        },
+        "post_disp_mse": {
+          "mean": 0.0712,
+          "std": 0.0041
+        },
+        "post_disp_psnr_db": {
+          "mean": 26.4101,
+          "std": 0.3807
+        },
+        "action_l1": {
+          "mean": 0.1373,
+          "std": 0.0011
+        },
+        "sr1_pct": {
+          "mean": 96.6667,
+          "std": 6.6667
+        },
+        "sr2_post_disp_pct": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "chained_avg_len": {
+          "mean": 0.9667,
+          "std": 0.0667
+        }
+      },
+      "v31a_surprise_rls": {
+        "post_disp_cos": {
+          "mean": 0.9343,
+          "std": 0.0032
+        },
+        "post_disp_mse": {
+          "mean": 0.063,
+          "std": 0.0027
+        },
+        "post_disp_psnr_db": {
+          "mean": 26.8748,
+          "std": 0.2922
+        },
+        "action_l1": {
+          "mean": 0.1365,
+          "std": 0.0008
+        },
+        "sr1_pct": {
+          "mean": 96.6667,
+          "std": 6.6667
+        },
+        "sr2_post_disp_pct": {
+          "mean": 3.3333,
+          "std": 6.6667
+        },
+        "chained_avg_len": {
+          "mean": 1.0,
+          "std": 0.1054
+        }
+      }
+    },
+    "acl_discourse_pilot_table": {
+      "static_full_prompt": {
+        "discourse_align_pct": {
+          "mean": 52.1339,
+          "std": 0.0
+        },
+        "subgoal2_sr_pct": {
+          "mean": 16.6667,
+          "std": 0.0
+        }
+      },
+      "fixed_midpoint_split": {
+        "discourse_align_pct": {
+          "mean": 89.7767,
+          "std": 0.0
+        },
+        "subgoal2_sr_pct": {
+          "mean": 40.0,
+          "std": 8.165
+        }
+      },
+      "v32_acl_surprise_discourse": {
+        "discourse_align_pct": {
+          "mean": 90.4455,
+          "std": 1.7296
+        },
+        "subgoal2_sr_pct": {
+          "mean": 43.3333,
+          "std": 13.3333
+        }
+      }
+    }
+  },
+  "wan22_5b_a100_scaling": {
+    "model": "Wan2.2-TI2V-5B (Exact Official Config: 30L x 3072d x 24H, FFN=14336, BF16)",
+    "instantiated_params_billion": 3.775,
+    "weights_vram_gib": 7.04,
+    "tokens_per_256px_frame": 64,
+    "horizon_scaling": [
+      {
+        "horizon_frames": 16,
+        "full_kv_50nfe_ms": 358.68,
+        "full_kv_vram_gib": 7.399,
+        "v31a_fold_16nfe_ms": 116.18,
+        "v31a_fold_vram_gib": 7.116,
+        "speedup_x": 3.09
+      },
+      {
+        "horizon_frames": 64,
+        "full_kv_50nfe_ms": 392.48,
+        "full_kv_vram_gib": 8.453,
+        "v31a_fold_16nfe_ms": 120.05,
+        "v31a_fold_vram_gib": 7.116,
+        "speedup_x": 3.27
+      },
+      {
+        "horizon_frames": 128,
+        "full_kv_50nfe_ms": 444.99,
+        "full_kv_vram_gib": 9.859,
+        "v31a_fold_16nfe_ms": 120.25,
+        "v31a_fold_vram_gib": 7.116,
+        "speedup_x": 3.7
+      },
+      {
+        "horizon_frames": 256,
+        "full_kv_50nfe_ms": 534.51,
+        "full_kv_vram_gib": 12.672,
+        "v31a_fold_16nfe_ms": 120.15,
+        "v31a_fold_vram_gib": 7.116,
+        "speedup_x": 4.45
+      }
+    ]
+  },
+  "total_elapsed_sec": 34.23
+}

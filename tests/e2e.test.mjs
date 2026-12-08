@@ -280,12 +280,14 @@ async function runTests() {
     console.log('8. Submission compliance: deadlines, bib verifier (mocked network), disclosure generator...');
     assert.equal(new Date(aoeDeadlineMs('2027-01-06')).toISOString(), '2027-01-07T11:59:59.000Z', 'AoE = UTC-12');
     const cd = countdown(new Date('2027-01-02T00:00:00Z'));
+    const acl = cd.venues.find((v) => v.id === 'acl2027');
+    assert.equal(acl.milestones.find((m) => m.id === 'arr_jan').days, 3); // ends 2027-01-05T11:59:59Z
     const icdcs = cd.venues.find((v) => v.id === 'icdcs2027');
     assert.equal(icdcs.milestones.find((m) => m.id === 'abstract').days, 5); // ends 2027-01-07T11:59:59Z
     assert.equal(cd.venues.find((v) => v.id === 'icml2027').milestones.find((m) => m.id === 'openreview').urgency, 'passed');
-    assert.equal(cd.next.venue, 'IEEE ICDCS 2027');
+    assert.equal(cd.next.venue, 'ACL 2027 (via Jan ARR)');
     const apiCd = await (await fetch(`${baseUrl}/api/submission/deadlines`)).json();
-    assert.equal(apiCd.venues.length, 2);
+    assert.equal(apiCd.venues.length, 3);
 
     const bib = `
 % a comment line

@@ -7,6 +7,19 @@
  * thread and is NOT independently verified. Always re-check the official CFP before relying on a date.
  */
 export const VENUES = {
+  acl2027: {
+    id: 'acl2027',
+    name: 'ACL 2027 (via Jan ARR)',
+    fullName: '65th Annual Meeting of the Association for Computational Linguistics (Kyoto, Japan)',
+    location: 'Kyoto, Japan (2027-08-17 ~ 08-22)',
+    track: 'Multimodality & Language Grounding to Vision, Robotics and Beyond',
+    site: 'https://2027.aclweb.org / https://aclrollingreview.org',
+    milestones: [
+      { id: 'arr_jan', label: 'ARR 2027-01 全文投稿截止', date: '2027-01-04', verified: 'web-search 2026-12-08 (aclweb.org / ARR)' },
+      { id: 'commit', label: 'ACL 2027 Commit 绑定截止', date: '2027-03-15', verified: 'web-search 2026-12-08 (aclweb.org)' },
+    ],
+    aiPolicy: 'ACL / ARR 政策：须走 ARR 滚动评审并在 Limitations 与 Responsible NLP Checklist 中如实披露计算预算、局限与 AI 辅助工具范围。',
+  },
   icdcs2027: {
     id: 'icdcs2027',
     name: 'IEEE ICDCS 2027',
