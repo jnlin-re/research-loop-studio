@@ -1,0 +1,1015 @@
+{
+  "benchmark": "ICML 2027 Track 1 \u2014 Round 3 Official LIBERO Dual-View Closed-Loop Benchmark (v4.4-ICML Q-Gate Sparse SP-NW-Mem)",
+  "hardware": {
+    "physical_gpu_indices": [
+      0
+    ],
+    "physical_gpu_index": 0,
+    "cuda_visible_devices": "0",
+    "visible_device_count": 1,
+    "temp_second_gpu_active": false,
+    "mandatory_user_red_alert": null,
+    "cross_thread_mutex": {
+      "locked": true,
+      "lock_file": "/home/linjunnuo/.gpu0_experiment.lock",
+      "owner": "libero-closedloop-r3-v44",
+      "pid": 3130829,
+      "gpu_index": 0,
+      "acquired_at": "2026-12-09T03:58:16Z"
+    },
+    "device_name": "NVIDIA A100 80GB PCIe",
+    "total_vram_gib": 79.25,
+    "torch_version": "2.14.1+cu130",
+    "cuda_version": "13.0",
+    "bf16_supported": true
+  },
+  "v4_4_delta_from_r2_autopsy": [
+    "Top-k=3 Hard-Support Sparse Kernel (sigma_loc=0.05m) eliminates cross-cluster peripheral chimera blending during grasp descent",
+    "Query-Support Confidence Gating c(p_t)=exp(-d_min^2/(2*0.12^2)) holds high-confidence recalled scene anchor in uncovered occluded grasp pockets",
+    "Dual-Camera (agentview + robot0_eye_in_hand) 32-patch shared K=16 pose-diversity memory (still 0 extra DNNs!)"
+  ],
+  "tasks": {
+    "libero_spatial_t0": {
+      "suite": "libero_spatial",
+      "language": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "train_kp_err_cm": 0.63,
+      "flow_train_mse": 7e-05,
+      "regimes": {
+        "clean_oracle": {
+          "success_rate_pct": 80.0,
+          "wins": 8,
+          "total": 10,
+          "mean_kp_err_cm": 0.87
+        },
+        "occ": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 47.23,
+            "mean_latent_cos": 0.0736,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 45.75,
+            "mean_latent_cos": 0.0259,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 25.2,
+            "mean_latent_cos": 0.4521,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 31.96,
+            "mean_latent_cos": 0.351,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 6.53,
+            "mean_latent_cos": 0.825,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 33.62,
+            "mean_latent_cos": 0.3563,
+            "mean_flushes_pre": 23.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 4.26,
+            "mean_latent_cos": 0.7685,
+            "mean_flushes_pre": 22.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 70.0,
+            "wins": 7,
+            "total": 10,
+            "mean_kp_err_cm": 2.35,
+            "mean_latent_cos": 0.8349,
+            "mean_flushes_pre": 21.9,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 7,
+              "dropped_midway": 1,
+              "missed_grasp": 1,
+              "missed_place": 1
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 90.0,
+            "wins": 9,
+            "total": 10,
+            "mean_kp_err_cm": 3.82,
+            "mean_latent_cos": 0.8358,
+            "mean_flushes_pre": 21.9,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 87.1,
+            "failure_stages": {
+              "success": 9,
+              "missed_place": 1
+            }
+          }
+        },
+        "dyn_occ": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 45.83,
+            "mean_latent_cos": 0.0921,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 44.19,
+            "mean_latent_cos": 0.0357,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 60.0,
+            "wins": 6,
+            "total": 10,
+            "mean_kp_err_cm": 3.15,
+            "mean_latent_cos": 0.9978,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 6,
+              "missed_place": 2,
+              "missed_grasp": 2
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 20.0,
+            "wins": 2,
+            "total": 10,
+            "mean_kp_err_cm": 5.49,
+            "mean_latent_cos": 0.9859,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 5,
+              "success": 2,
+              "dropped_midway": 2,
+              "missed_place": 1
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 10.0,
+            "wins": 1,
+            "total": 10,
+            "mean_kp_err_cm": 6.17,
+            "mean_latent_cos": 0.9757,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 8,
+              "missed_place": 1,
+              "success": 1
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 80.0,
+            "wins": 8,
+            "total": 10,
+            "mean_kp_err_cm": 2.01,
+            "mean_latent_cos": 1.0,
+            "mean_flushes_pre": 18.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 8,
+              "missed_grasp": 1,
+              "missed_place": 1
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 70.0,
+            "wins": 7,
+            "total": 10,
+            "mean_kp_err_cm": 2.06,
+            "mean_latent_cos": 0.9998,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 7,
+              "dropped_midway": 1,
+              "missed_grasp": 1,
+              "missed_place": 1
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 60.0,
+            "wins": 6,
+            "total": 10,
+            "mean_kp_err_cm": 3.46,
+            "mean_latent_cos": 0.9982,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 6,
+              "dropped_midway": 1,
+              "missed_place": 1,
+              "missed_grasp": 2
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 70.0,
+            "wins": 7,
+            "total": 10,
+            "mean_kp_err_cm": 2.08,
+            "mean_latent_cos": 0.9998,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 89.9,
+            "failure_stages": {
+              "success": 7,
+              "missed_place": 2,
+              "missed_grasp": 1
+            }
+          }
+        },
+        "dyn_revisit": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 45.64,
+            "mean_latent_cos": 0.0736,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 44.25,
+            "mean_latent_cos": 0.0289,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 19.44,
+            "mean_latent_cos": 0.4366,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 24.13,
+            "mean_latent_cos": 0.3507,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 8.1,
+            "mean_latent_cos": 0.8526,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 8,
+              "dropped_midway": 2
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 24.55,
+            "mean_latent_cos": 0.3617,
+            "mean_flushes_pre": 27.0,
+            "mean_flushes_post": 6.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 14.35,
+            "mean_latent_cos": 0.757,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 5.9,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 8,
+              "dropped_midway": 1,
+              "missed_place": 1
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 60.0,
+            "wins": 6,
+            "total": 10,
+            "mean_kp_err_cm": 3.15,
+            "mean_latent_cos": 0.836,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 6.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 6,
+              "missed_place": 1,
+              "missed_grasp": 3
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 40.0,
+            "wins": 4,
+            "total": 10,
+            "mean_kp_err_cm": 5.53,
+            "mean_latent_cos": 0.8365,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 6.0,
+            "mean_qgate_hold_pct": 91.3,
+            "failure_stages": {
+              "missed_grasp": 5,
+              "success": 4,
+              "missed_place": 1
+            }
+          }
+        }
+      }
+    },
+    "libero_object_t0": {
+      "suite": "libero_object",
+      "language": "pick up the alphabet soup and place it in the basket",
+      "train_kp_err_cm": 1.01,
+      "flow_train_mse": 0.00013,
+      "regimes": {
+        "clean_oracle": {
+          "success_rate_pct": 50.0,
+          "wins": 5,
+          "total": 10,
+          "mean_kp_err_cm": 1.24
+        },
+        "occ": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 23.32,
+            "mean_latent_cos": 0.0388,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 34.3,
+            "mean_latent_cos": 0.0342,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 53.47,
+            "mean_latent_cos": 0.4426,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 55.97,
+            "mean_latent_cos": 0.4626,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 13.96,
+            "mean_latent_cos": 0.7937,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 39.31,
+            "mean_latent_cos": 0.4538,
+            "mean_flushes_pre": 23.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 18.51,
+            "mean_latent_cos": 0.8089,
+            "mean_flushes_pre": 22.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 30.0,
+            "wins": 3,
+            "total": 10,
+            "mean_kp_err_cm": 21.43,
+            "mean_latent_cos": 0.7356,
+            "mean_flushes_pre": 22.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 7,
+              "success": 3
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 17.67,
+            "mean_latent_cos": 0.7136,
+            "mean_flushes_pre": 22.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 85.4,
+            "failure_stages": {
+              "missed_grasp": 9,
+              "dropped_midway": 1
+            }
+          }
+        },
+        "dyn_occ": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 20.85,
+            "mean_latent_cos": 0.0631,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 30.2,
+            "mean_latent_cos": 0.0536,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 60.0,
+            "wins": 6,
+            "total": 10,
+            "mean_kp_err_cm": 1.91,
+            "mean_latent_cos": 0.9988,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 6,
+              "missed_grasp": 3,
+              "dropped_midway": 1
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 5.25,
+            "mean_latent_cos": 0.9848,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 6.23,
+            "mean_latent_cos": 0.9722,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 80.0,
+            "wins": 8,
+            "total": 10,
+            "mean_kp_err_cm": 1.63,
+            "mean_latent_cos": 1.0,
+            "mean_flushes_pre": 18.0,
+            "mean_flushes_post": 4.9,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 8,
+              "missed_grasp": 2
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 80.0,
+            "wins": 8,
+            "total": 10,
+            "mean_kp_err_cm": 1.62,
+            "mean_latent_cos": 0.9998,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 8,
+              "missed_grasp": 2
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 80.0,
+            "wins": 8,
+            "total": 10,
+            "mean_kp_err_cm": 1.67,
+            "mean_latent_cos": 0.9997,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "success": 8,
+              "missed_grasp": 2
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 80.0,
+            "wins": 8,
+            "total": 10,
+            "mean_kp_err_cm": 1.6,
+            "mean_latent_cos": 0.9998,
+            "mean_flushes_pre": 17.0,
+            "mean_flushes_post": 5.0,
+            "mean_qgate_hold_pct": 80.9,
+            "failure_stages": {
+              "success": 8,
+              "missed_grasp": 2
+            }
+          }
+        },
+        "dyn_revisit": {
+          "no_memory": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 21.31,
+            "mean_latent_cos": 0.0434,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "pose_voxel_ema": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 35.86,
+            "mean_latent_cos": 0.0391,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v3_1_old_ridge_rls": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 94.02,
+            "mean_latent_cos": 0.4476,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "sliding_fifo_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 103.81,
+            "mean_latent_cos": 0.4645,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "worldmem_unbounded": {
+            "success_rate_pct": 10.0,
+            "wins": 1,
+            "total": 10,
+            "mean_kp_err_cm": 7.31,
+            "mean_latent_cos": 0.8433,
+            "mean_flushes_pre": 0.0,
+            "mean_flushes_post": 0.0,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 9,
+              "success": 1
+            }
+          },
+          "v4_2_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 71.41,
+            "mean_latent_cos": 0.4522,
+            "mean_flushes_pre": 27.0,
+            "mean_flushes_post": 4.7,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_3_sp_nw_mem_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 34.17,
+            "mean_latent_cos": 0.7026,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 5.4,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_4_no_qgate_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 62.33,
+            "mean_latent_cos": 0.5635,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 5.1,
+            "mean_qgate_hold_pct": 0.0,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          },
+          "v4_4_qgate_sp_nw_k16": {
+            "success_rate_pct": 0.0,
+            "wins": 0,
+            "total": 10,
+            "mean_kp_err_cm": 64.42,
+            "mean_latent_cos": 0.5244,
+            "mean_flushes_pre": 26.0,
+            "mean_flushes_post": 5.1,
+            "mean_qgate_hold_pct": 90.4,
+            "failure_stages": {
+              "missed_grasp": 10
+            }
+          }
+        }
+      }
+    }
+  },
+  "aggregate_20ep": {
+    "clean_oracle": {
+      "wins": 13,
+      "total": 20,
+      "success_rate_pct": 65.0
+    },
+    "occ": {
+      "no_memory": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 35.27,
+        "mean_latent_cos": 0.0562
+      },
+      "pose_voxel_ema": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 40.02,
+        "mean_latent_cos": 0.0301
+      },
+      "v3_1_old_ridge_rls": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 39.34,
+        "mean_latent_cos": 0.4474
+      },
+      "sliding_fifo_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 43.97,
+        "mean_latent_cos": 0.4068
+      },
+      "worldmem_unbounded": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 10.25,
+        "mean_latent_cos": 0.8094
+      },
+      "v4_2_sp_nw_mem_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 36.47,
+        "mean_latent_cos": 0.4051
+      },
+      "v4_3_sp_nw_mem_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 11.39,
+        "mean_latent_cos": 0.7887
+      },
+      "v4_4_no_qgate_k16": {
+        "wins": 10,
+        "total": 20,
+        "success_rate_pct": 50.0,
+        "mean_kp_err_cm": 11.89,
+        "mean_latent_cos": 0.7853
+      },
+      "v4_4_qgate_sp_nw_k16": {
+        "wins": 9,
+        "total": 20,
+        "success_rate_pct": 45.0,
+        "mean_kp_err_cm": 10.75,
+        "mean_latent_cos": 0.7747
+      }
+    },
+    "dyn_occ": {
+      "no_memory": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 33.34,
+        "mean_latent_cos": 0.0776
+      },
+      "pose_voxel_ema": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 37.2,
+        "mean_latent_cos": 0.0447
+      },
+      "v3_1_old_ridge_rls": {
+        "wins": 12,
+        "total": 20,
+        "success_rate_pct": 60.0,
+        "mean_kp_err_cm": 2.53,
+        "mean_latent_cos": 0.9983
+      },
+      "sliding_fifo_k16": {
+        "wins": 2,
+        "total": 20,
+        "success_rate_pct": 10.0,
+        "mean_kp_err_cm": 5.37,
+        "mean_latent_cos": 0.9853
+      },
+      "worldmem_unbounded": {
+        "wins": 1,
+        "total": 20,
+        "success_rate_pct": 5.0,
+        "mean_kp_err_cm": 6.2,
+        "mean_latent_cos": 0.9739
+      },
+      "v4_2_sp_nw_mem_k16": {
+        "wins": 16,
+        "total": 20,
+        "success_rate_pct": 80.0,
+        "mean_kp_err_cm": 1.82,
+        "mean_latent_cos": 1.0
+      },
+      "v4_3_sp_nw_mem_k16": {
+        "wins": 15,
+        "total": 20,
+        "success_rate_pct": 75.0,
+        "mean_kp_err_cm": 1.84,
+        "mean_latent_cos": 0.9998
+      },
+      "v4_4_no_qgate_k16": {
+        "wins": 14,
+        "total": 20,
+        "success_rate_pct": 70.0,
+        "mean_kp_err_cm": 2.56,
+        "mean_latent_cos": 0.999
+      },
+      "v4_4_qgate_sp_nw_k16": {
+        "wins": 15,
+        "total": 20,
+        "success_rate_pct": 75.0,
+        "mean_kp_err_cm": 1.84,
+        "mean_latent_cos": 0.9998
+      }
+    },
+    "dyn_revisit": {
+      "no_memory": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 33.48,
+        "mean_latent_cos": 0.0585
+      },
+      "pose_voxel_ema": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 40.05,
+        "mean_latent_cos": 0.034
+      },
+      "v3_1_old_ridge_rls": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 56.73,
+        "mean_latent_cos": 0.4421
+      },
+      "sliding_fifo_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 63.97,
+        "mean_latent_cos": 0.4076
+      },
+      "worldmem_unbounded": {
+        "wins": 1,
+        "total": 20,
+        "success_rate_pct": 5.0,
+        "mean_kp_err_cm": 7.71,
+        "mean_latent_cos": 0.8479
+      },
+      "v4_2_sp_nw_mem_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 47.98,
+        "mean_latent_cos": 0.407
+      },
+      "v4_3_sp_nw_mem_k16": {
+        "wins": 0,
+        "total": 20,
+        "success_rate_pct": 0.0,
+        "mean_kp_err_cm": 24.26,
+        "mean_latent_cos": 0.7298
+      },
+      "v4_4_no_qgate_k16": {
+        "wins": 6,
+        "total": 20,
+        "success_rate_pct": 30.0,
+        "mean_kp_err_cm": 32.74,
+        "mean_latent_cos": 0.6997
+      },
+      "v4_4_qgate_sp_nw_k16": {
+        "wins": 4,
+        "total": 20,
+        "success_rate_pct": 20.0,
+        "mean_kp_err_cm": 34.98,
+        "mean_latent_cos": 0.6804
+      }
+    }
+  },
+  "elapsed_sec": 2419.7
+}

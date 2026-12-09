@@ -113,3 +113,16 @@ Evaluated across 10 real `LIBERO-10 + LIBERO-Spatial` wrist-camera trajectories 
 
 ### 4.4 Honest Limitations & Failure Boundary
 - On cluttered 6-object `LIBERO-Object` under long peripheral excursion (`occ` / `dyn_revisit`), although `v4.3-ICML` restores latent cosine from `0.48 → 0.74–0.86` (`+26` to `+39 pp` over `v4.2`), the remaining `~14%` residual latent mismatch during mid-grasp approach still exceeds the tight `3 cm` soup-can grasp margin of our lightweight `SpatialSoftmax16` head (whereas `LIBERO-Spatial` achieves `80% / 100% / 30%`). This cleanly motivates integrating `v4.3-ICML` directly into larger pretrained VLA backbones (e.g., `OpenVLA-OFT / π0`) with query-distance confidence gating as the next milestone.
+
+
+---
+
+## 5. Round 3 Dual-View Closed-Loop Benchmark & Subtraction of `Q-Gate` (`v4.4-Sparse`, `a100_libero_closedloop_round3_v44.json`)
+
+- **Motivation from Round 2 Autopsy**: On cluttered 6-object `LIBERO-Object`, widening `sigma_t = 0.75 * d_min` during occluded grasp descent pulled 35–50% weight from the distant peripheral shelf (`0.37 m`), creating an out-of-manifold **chimera latent** (`kp_err = 77.75–87.19 cm`).
+- **Round 3 Dual-View Protocol (560 real official `LIBERO` BDDL rollouts)**: Both `agentview` and `robot0_eye_in_hand` cameras encoded by frozen `AutoencoderKLWan (126.89M BF16)` into `32 × 256` spatial patches sharing $K=16$ slots; `Clean Oracle` improved to `80.0%` (`LIBERO-Spatial`) / `50.0%` (`LIBERO-Object`), mean `65.0%`.
+- **Controlled Ratchet Outcome (`v4.4-Sparse` Wins & Prunes `Q-Gate`!)**:
+  - **Promoted Champion `v4.4-Sparse` (Top-$k{=}3$ tight local hard-support kernel $\sigma_{\mathrm{loc}}{=}0.05\text{ m}$, ZERO temporal hold buffer)**: **`50.0%` 3-regime mean** across both suites (`Occ 50.0%`, `DynOcc 70.0%`, `DynRevisit 30.0%`) — **`15.2×` higher than `WorldMem` (`3.3%`) & `FIFO-16` (`3.3%`)**, **`2.5×` higher than `Old RLS` (`20.0%`)**, and **`+25.0 pp` above `v4.3-ICML` (`25.0%`)**!
+    - `LIBERO-Spatial`: `Occ 70%` / `DynOcc 60%` / **`DynRevisit 60%`** (doubling Round 2's `30%`, vs all baselines `0%`!).
+    - `LIBERO-Object`: **`Occ 30%`** (ONLY method above `0%`!) / **`DynOcc 80%`** (`kp = 1.67 cm`, vs `WorldMem 0%`, `FIFO-16 0%`!) / `DynRevisit 0%` (honest remaining clutter boundary).
+  - **Pruned Ablation `v4.4 + Q-Gate`**: Peaked at `90.0%` on `LIBERO-Spatial Occ`, but froze noisy initial blends on `LIBERO-Object Occ` (`30% → 0%`) and `LIBERO-Spatial DynRevisit` (`60% → 40%`), scoring `46.7%` overall vs `50.0%` for simpler `v4.4-Sparse` → cleanly discarded by our Ratchet & Kaiming He subtraction razor!

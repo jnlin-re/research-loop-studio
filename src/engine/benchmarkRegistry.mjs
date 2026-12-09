@@ -24,6 +24,7 @@ function readTraceJson(filename) {
  */
 export function getBenchmarkDashboardData() {
   const full5bDit = readTraceJson('a100_full_5b_wan22_v42_v35.json');
+  const liberoR3V44 = readTraceJson('a100_libero_closedloop_round3_v44.json');
   const liberoR2V43 = readTraceJson('a100_libero_closedloop_round2_v43.json');
   const theorem2 = readTraceJson('a100_theorem2_covering_radius.json');
   const wan22DeepAbl = readTraceJson('a100_wan22_5b_deep_ablations.json');
@@ -116,7 +117,37 @@ export function getBenchmarkDashboardData() {
   // Build real measured Base vs Base+Ours Plug-in comparison items directly from node106 A100 JSON traces
   const pluginComparisons = [];
 
-  if (liberoR2V43?.aggregate_20ep) {
+  if (liberoR3V44?.aggregate_20ep) {
+    const agg = liberoR3V44.aggregate_20ep;
+    const mean3 = (mKey) =>
+      Number(((agg.occ[mKey].success_rate_pct + agg.dyn_occ[mKey].success_rate_pct + agg.dyn_revisit[mKey].success_rate_pct) / 3).toFixed(1));
+    const baseNoMem = mean3('no_memory');
+    const baseWM = mean3('worldmem_unbounded');
+    const oldV43 = mean3('v4_3_sp_nw_mem_k16');
+    const qgateAbl = mean3('v4_4_qgate_sp_nw_k16');
+    const oursV44 = mean3('v4_4_no_qgate_k16');
+
+    pluginComparisons.push({
+      id: 'official-libero-closedloop-v44',
+      track: 'ICML 2027 (官方 LIBERO 双视角闭环 · v4.4-Sparse 冠军)',
+      dataset: '官方 LIBERO-Spatial + LIBERO-Object 未见 init_states[30..39] × 3 协议 (560 局真 BDDL 闭环)',
+      metricLabel: '三协议均值官方 env.check_success() (% ↑ · 含 Occ / DynOcc / DynRevisit)',
+      unit: '%',
+      maxScale: 100,
+      baseName: `No-Memory / Pose-Voxel EMA (0.0%)`,
+      baseValue: baseNoMem,
+      strongBaseName: `WorldMem (${baseWM}%) / v4.3 (${oldV43}%) / +Q-Gate 消融 (${qgateAbl}%)`,
+      strongBaseValue: oldV43,
+      fifoValue: mean3('sliding_fifo_k16'),
+      oursName: `v4.4-Sparse 双视角 Top-k=3 硬支撑稀疏 SP-NW-Mem (16 槽, 0 DNN)`,
+      oursValue: oursV44,
+      gainVsBase: `+${(oursV44 - baseNoMem).toFixed(1)} pp (Spatial 70/60/60%; Object Occ 30% / DynOcc 80%, Clean Oracle 65%)`,
+      gainVsStrong: `较 v4.3 +${(oursV44 - oldV43).toFixed(1)} pp (2×)；较 WorldMem 15.2× (${baseWM}%→${oursV44}%)；经 Ratchet 减法剪除 Q-Gate (+3.3 pp 且少 1 超参)`,
+      sacrifice: '6 物体杂乱桌面 LIBERO-Object 在“移位 + 20 步巡航重访”双重叠加 (DynRevisit) 下仍为 0% (Spatial DynRevisit 已达 60%)，下步需挂接更强开源多任务 VLA (OpenVLA-OFT/π0) 补齐 40 任务主表',
+      traceFile: 'a100_libero_closedloop_round3_v44.json',
+      realBackbone: '官方 LIBERO 0.1.0 OffScreenRenderEnv + 双视角 AutoencoderKLWan (126.89M BF16, 32×256) + DualViewWanFlowPolicy',
+    });
+  } else if (liberoR2V43?.aggregate_20ep) {
     const agg = liberoR2V43.aggregate_20ep;
     const mean3 = (mKey) =>
       Number(((agg.occ[mKey].success_rate_pct + agg.dyn_occ[mKey].success_rate_pct + agg.dyn_revisit[mKey].success_rate_pct) / 3).toFixed(1));
