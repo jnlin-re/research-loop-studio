@@ -34,3 +34,15 @@
   - `uv` 二进制：`/home/linjunnuo/.local/bin/uv`（已安装就绪）
   - Python Wheel 缓存：`/home/linjunnuo/.cache/uv`（建议配合国内镜像 `--index-url https://mirrors.aliyun.com/pypi/simple/`，实测百兆满速，海外 `download.pytorch.org` 在校园网限速严重）
   - HuggingFace 模型与数据集缓存：`export HF_HOME=/home/linjunnuo/.cache/huggingface`
+
+
+---
+
+## Overnight 4-GPU Window Addendum (Authorized 2026-12-09 02:36 CST -> Hard Stop 07:45 CST)
+- **User Authorization**: Because GPUs 1, 2, 3 are idle overnight, both threads may utilize all 4 A100 GPUs until **07:45 CST (`23:45 UTC`)**, and **MUST terminate & release GPUs 1, 2, 3 cleanly before 08:00 CST** (`nvidia-smi` back to `4 MiB / 0%`).
+- **Collision-Free Allocation (Per-GPU `flock`)**:
+  - `GPU 0` (`/home/linjunnuo/.gpu0_experiment.lock`): `autoresearch-wam` (Round 1/2 LIBERO closed-loop) + daytime shared mutex.
+  - `GPU 1` (`/home/linjunnuo/.gpu1_experiment.lock`): `autoresearch-wam` overnight parallel suite / theory verification.
+  - `GPU 2` (`/home/linjunnuo/.gpu2_experiment.lock`): `autoresearch-wam` overnight parallel 5B Wan2.2 / ablation (shared via `flock` if sibling needs 2nd GPU).
+  - `GPU 3` (`/home/linjunnuo/.gpu3_experiment.lock`): Dedicated to `embodied-chip-bench` (`L2-2 LingBot-VLA 2.0` real benchmark & 6-gate verification + overnight sweeps).
+- **Hard Cutoff**: Every job on GPUs 1, 2, 3 MUST finish or be cleanly stopped before `2026-12-09 07:45 CST`. At `08:00 CST`, strictly revert to single-GPU `GPU 0` mutex protocol.

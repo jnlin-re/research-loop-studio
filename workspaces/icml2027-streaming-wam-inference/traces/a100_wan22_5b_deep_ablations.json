@@ -1,0 +1,158 @@
+{
+  "benchmark": "ICML 2027 & ACL 2027 \u2014 5.00B Wan2.2-TI2V-5B Component Subtraction, O(1)-vs-O(T) Scaling & 16-Template Discourse Stress Test",
+  "peak_gpu_vram_gib": 11.35,
+  "part1_component_subtraction_5b": {
+    "v4_2_full": {
+      "dit30_5b_vpred_mse": 0.10112,
+      "dit14_active_cos_pct": 99.49,
+      "dit14_static_cos_pct": 95.02,
+      "dit14_full_cos_pct": 96.0
+    },
+    "no_patch_locality": {
+      "dit30_5b_vpred_mse": 0.10522,
+      "dit14_active_cos_pct": 99.55,
+      "dit14_static_cos_pct": 94.89,
+      "dit14_full_cos_pct": 95.91
+    },
+    "no_proximity_gate": {
+      "dit30_5b_vpred_mse": 0.10111,
+      "dit14_active_cos_pct": 99.49,
+      "dit14_static_cos_pct": 95.02,
+      "dit14_full_cos_pct": 95.99
+    },
+    "no_diversity_evict": {
+      "dit30_5b_vpred_mse": 0.09957,
+      "dit14_active_cos_pct": 99.48,
+      "dit14_static_cos_pct": 95.02,
+      "dit14_full_cos_pct": 96.0
+    },
+    "latent_anchor_only": {
+      "dit30_5b_vpred_mse": 0.0907,
+      "dit14_active_cos_pct": 93.68,
+      "dit14_static_cos_pct": 92.85,
+      "dit14_full_cos_pct": 93.02
+    },
+    "dit_guidance_only": {
+      "dit30_5b_vpred_mse": 0.10769,
+      "dit14_active_cos_pct": 97.71,
+      "dit14_static_cos_pct": 93.95,
+      "dit14_full_cos_pct": 94.78
+    },
+    "worldmem_unbounded": {
+      "dit30_5b_vpred_mse": 0.18986,
+      "dit14_active_cos_pct": 89.59,
+      "dit14_static_cos_pct": 92.89,
+      "dit14_full_cos_pct": 92.16
+    }
+  },
+  "part2_o1_vs_ot_scaling_5b": {
+    "T_16": {
+      "v4_2_full": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.62
+      },
+      "worldmem_unbounded": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.575
+      }
+    },
+    "T_32": {
+      "v4_2_full": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.666
+      },
+      "worldmem_unbounded": {
+        "slots": 32,
+        "memory_mib": 13.5,
+        "retrieve_ms": 0.963
+      }
+    },
+    "T_64": {
+      "v4_2_full": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.641
+      },
+      "worldmem_unbounded": {
+        "slots": 64,
+        "memory_mib": 27.01,
+        "retrieve_ms": 1.729
+      }
+    },
+    "T_128": {
+      "v4_2_full": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.657
+      },
+      "worldmem_unbounded": {
+        "slots": 128,
+        "memory_mib": 54.01,
+        "retrieve_ms": 3.346
+      }
+    },
+    "T_256": {
+      "v4_2_full": {
+        "slots": 16,
+        "memory_mib": 6.75,
+        "retrieve_ms": 0.699
+      },
+      "worldmem_unbounded": {
+        "slots": 256,
+        "memory_mib": 108.02,
+        "retrieve_ms": 6.8
+      }
+    }
+  },
+  "part3_track2_acl_16templates_5b": {
+    "2clause_coref": {
+      "ghost_static": "38.910 +/- 5.192",
+      "ghost_v35": "0.334 +/- 0.076",
+      "neg_v34": "0.000 +/- 0.000",
+      "neg_v35": "0.000 +/- 0.000",
+      "cos_static": "0.955 +/- 0.012",
+      "cos_v34": "0.973 +/- 0.010",
+      "cos_v35": "0.973 +/- 0.010"
+    },
+    "temporal_inv": {
+      "ghost_static": "29.314 +/- 10.880",
+      "ghost_v35": "0.170 +/- 0.087",
+      "neg_v34": "0.000 +/- 0.000",
+      "neg_v35": "0.000 +/- 0.000",
+      "cos_static": "0.959 +/- 0.018",
+      "cos_v34": "0.967 +/- 0.013",
+      "cos_v35": "0.967 +/- 0.013"
+    },
+    "multi_chain": {
+      "ghost_static": "64.245 +/- 2.603",
+      "ghost_v35": "0.946 +/- 0.096",
+      "neg_v34": "0.000 +/- 0.000",
+      "neg_v35": "0.000 +/- 0.000",
+      "cos_static": "0.943 +/- 0.012",
+      "cos_v34": "0.965 +/- 0.006",
+      "cos_v35": "0.965 +/- 0.006"
+    },
+    "negation_safety": {
+      "ghost_static": "31.362 +/- 5.020",
+      "ghost_v35": "0.205 +/- 0.054",
+      "neg_v34": "0.535 +/- 0.195",
+      "neg_v35": "47.055 +/- 8.830",
+      "cos_static": "0.967 +/- 0.009",
+      "cos_v34": "0.951 +/- 0.014",
+      "cos_v35": "0.985 +/- 0.006"
+    },
+    "overall_16_templates": {
+      "ghost_static_pct": 40.96,
+      "ghost_v35_pct": 0.41,
+      "neg_preservation_v34_pct": 0.53,
+      "neg_preservation_v35_pct": 47.05,
+      "oracle_vcos_static": 0.9561,
+      "oracle_vcos_v34": 0.9642,
+      "oracle_vcos_v35": 0.9726
+    }
+  },
+  "elapsed_sec": 25.5
+}

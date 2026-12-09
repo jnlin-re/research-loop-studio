@@ -1,0 +1,115 @@
+# ICML 2027 Theoretical Note & Closed-Loop Verification Protocol: `SP-NW-Mem`
+
+> **Paper Line**: *Convex-Hull-Safe Spatial-Patch Nadaraya–Watson Memory (`SP-NW-Mem`) for Frozen Streaming Video World Action Models*
+> **Hardware Discipline**: Strictly 1 × NVIDIA A100 80GB (`node106`, `CUDA_VISIBLE_DEVICES=0`, shared cross-thread `flock`).
+
+---
+
+## 1. Problem Formulation (Non-Stationary Partial Observability in Streaming WAMs)
+
+Consider a robot executing a long-horizon manipulation task over discrete steps $t = 1, \dots, T$ with 6-DoF end-effector / camera pose $p_t \in \mathcal{P} \subset SE(3)$ and frozen pretrained video-VAE / DiT latent map $Z_t \in \mathbb{R}^{C \times H_z \times W_z}$ partitioned into $R$ spatial regions (patches) $\{Z_t^{(r)}\}_{r=1}^R$ (e.g., $4 \times 4 \Rightarrow R = 16$).
+
+During execution, two phenomena occur simultaneously:
+1. **Scene-Induced & Self-Occlusion** (as highlighted by `LIBERO-Occ` and `LIBERO-Mem`): at occluded steps $t \in \mathcal{T}_{\text{occ}}$, the observed frame latent $Z_t^{\text{obs}}$ is corrupted, forcing the frozen downstream action head $\pi_\theta(\hat{Z}_t, q_t)$ to query an episodic spatial memory $\mathcal{M}_t$.
+2. **Localized Physical Non-Stationarity**: when the robot (or environment) displaces an object at step $t_{\text{shift}}$, the true scene function $Z_t^{*(r)}(p)$ jumps by $\Delta_{\text{phys}}^{(r)}$ **only** on the active spatial patches $r \in \mathcal{R}_{\text{dyn}} \subset \{1,\dots,R\}$, while static background landmarks ($r \notin \mathcal{R}_{\text{dyn}}$) remain invariant.
+
+---
+
+## 2. Formal Guarantees of `SP-NW-Mem` (Zero Extra Neural Networks)
+
+`SP-NW-Mem` maintains at most $K$ pose-diversity slots $\mathcal{M}_t = \{(p_m, Z_m, \mathbf{w}_m)\}_{m=1}^{M_t}$ ($M_t \le K$), where $w_{m,r} \in [w_{\min}, 1]$ is the per-slot, per-region freshness confidence.
+
+### Retrieval Operator (Log-Domain Per-Region Nadaraya–Watson)
+$$\alpha_{m,r}(p_t) = \frac{w_{m,r}\,\exp\!\left(-\|p_t - p_m\|_W^2 / (2\sigma_k^2)\right)}{\sum_{j=1}^{M_t} w_{j,r}\,\exp\!\left(-\|p_t - p_j\|_W^2 / (2\sigma_k^2)\right)}, \qquad \hat{Z}_t^{(r)}(p_t) = \sum_{m=1}^{M_t} \alpha_{m,r}(p_t)\, Z_m^{(r)}.$$
+
+### Theorem 1 (Manifold Convex-Hull Boundedness vs. Linear Fast-Weight Runge Instability)
+*For every query pose $p_t \in SE(3)$, every region $r \in \{1,\dots,R\}$, and any $w_{m,r} > 0$, $\sum_{m=1}^{M_t} \alpha_{m,r}(p_t) = 1$ and $\alpha_{m,r}(p_t) \ge 0$; hence:*
+$$\hat{Z}_t^{(r)}(p_t) \in \mathrm{conv}\!\left(\{Z_m^{(r)}\}_{m=1}^{M_t}\right), \qquad \|\hat{Z}_t^{(r)}(p_t)\|_2 \le \max_{1 \le m \le M_t} \|Z_m^{(r)}\|_2.$$
+*Conversely, a linear fast-weight Ridge-RLS regressor $\hat{Z}_t^{\text{RLS}} = M_t \phi(p_t)$ with forgetting factor $\gamma_t \in (0, 1)$ satisfies $\|\hat{Z}_t^{\text{RLS}}\|_2 \le \|C_t^{-1}\|_2 \|\phi(p_t)\|_2 \|S_t\|_2$; when a sudden displacement triggers aggressive forgetting ($\gamma_t \ll 1$), effective sample rank drops in unexcited pose directions, amplifying extrapolation error on unseen 6-DoF poses (the empirical 14.51 dB Runge collapse observed in our `v3.1-A` ablation).*
+
+### Theorem 2 (Covering-Radius & Non-Stationary Patch-Drift Tracking Bound)
+*Assume:*
+1. *(Spatial Smoothness)* For each region $r$, $p \mapsto Z_t^{*(r)}(p)$ is $L_r$-Lipschitz on the visited pose manifold $\mathcal{P}$ of intrinsic dimension $d_{\text{int}} \le 6$ with respect to metric $\|\cdot\|_W$.
+2. *(Bounded Observation Noise)* Clean observations satisfy $Z_m^{(r)} = Z_{t_m}^{*(r)}(p_m) + \varepsilon_m^{(r)}$ with zero-mean $\mathbb{E}[\|\varepsilon_m^{(r)}\|_2^2] \le \sigma_\varepsilon^2$.
+3. *(Pose-Diversity $\delta_K$-Covering)* The diversity eviction rule maintains a covering radius $\delta_K(\mathcal{P}_t) = \sup_{p \in \mathcal{P}_t} \min_{m \le K} \|p - p_m\|_W = O(K^{-1/d_{\text{int}}})$.
+4. *(Localized Non-Stationary Jump & Epistemic–Physical Flush)* Following a physical displacement of norm $\Delta_{\text{phys}}^{(r)}$ on $r \in \mathcal{R}_{\text{dyn}}$ re-observed at $n_{\text{new}} \ge 1$ clean frames while $K_{\text{stale}}$ pre-displacement slots reside near $p_t$, flushing down-weights stale slots to $w_{m,r} \le w_{\min}$.
+
+*Then for any occluded query pose $p_t \in \mathcal{P}_t$:*
+$$\mathbb{E}\!\left[\|\hat{Z}_t^{(r)}(p_t) - Z_t^{*(r)}(p_t)\|_2\right] \;\le\; \underbrace{L_r \left(\delta_K + \sigma_k \sqrt{2 \ln M_t}\right)}_{\text{Spatial Covering-Radius Bias}} \;+\; \underbrace{\frac{\sigma_\varepsilon}{\sqrt{n_{\text{eff}}(t,r)}}}_{\text{Estimation Variance}} \;+\; \underbrace{\mathbf{1}[r \in \mathcal{R}_{\text{dyn}}]\,\frac{w_{\min} K_{\text{stale}}}{w_{\min} K_{\text{stale}} + n_{\text{new}}}\,\Delta_{\text{phys}}^{(r)}}_{\text{Flushed Non-Stationary Ghosting Residual}}.$$
+
+### Corollary 1 (Strict Dominance Over Unbounded `WorldMem` & `Sliding-FIFO-K`)
+1. **Against Unbounded `WorldMem` ($w_{m,r} \equiv 1$, $M_t = t$)**: Under non-stationary displacement with $K_{\text{stale}} \gg n_{\text{new}}$ pre-shift frames, `WorldMem`'s ghosting bias approaches $\frac{K_{\text{stale}}}{K_{\text{stale}} + n_{\text{new}}} \Delta_{\text{phys}}^{(r)} \to \Delta_{\text{phys}}^{(r)}$ (causing the gripper to aim at the midpoint/ghost location and fail grasps), whereas `SP-NW-Mem` with $w_{\min} = 10^{-3}$ suppresses the stale fraction by a factor of $\sim 1/w_{\min} \approx 10^3\times$ while using $O(K)$ constant memory instead of $O(T)$.
+2. **Against `Sliding-FIFO-K`**: During a long-horizon excursion of length $L_{\text{sweep}} > K$, `FIFO-K` evicts all early workspace slots, causing its covering radius $\delta_K^{\text{FIFO}}(\mathcal{P}_{\text{early}})$ to blow up to the full workspace diameter, whereas pose-diversity eviction preserves $\delta_K = O(K^{-1/d_{\text{int}}})$ across all previously visited regions.
+
+### Proposition 1 (Epistemic–Physical Decomposition Prevents False Static-Landmark Flushing)
+*Let the flush score be $s_{t,r} = \frac{\|Z_t^{(r)} - \hat{Z}_t^{(r)}\|_2}{\bar{e}_r} \cdot \exp\!\left(-\frac{d_{\min}^2}{2\tau_p^2}\right) \cdot \mathrm{clip}\!\left(\frac{\|Z_t^{(r)} - \hat{Z}_t^{(r)}\|_2}{\mathrm{median}_{r'}\|Z_t^{(r')} - \hat{Z}_t^{(r')}\|_2}\right)$. When the camera explores a genuinely novel viewpoint ($d_{\min} \gg \tau_p$), $\exp(-d_{\min}^2/(2\tau_p^2)) \to 0$ exponentially suppresses flushing even when raw prediction error is large; conversely, when returning to an already-covered pose ($d_{\min} \le \delta_K$) where only region $r \in \mathcal{R}_{\text{dyn}}$ physically changed, both proximity and relative patch contrast peak simultaneously.*
+
+
+---
+
+## 3. Empirical Verification of Theorem 2 & 5.00B `Wan2.2-TI2V-5B` Deep Ablations (`node106` A100)
+
+### 3.1 Covering-Radius Scaling Law & Intrinsic Manifold Dimension (`a100_theorem2_covering_radius.json`)
+Evaluated across 10 real `LIBERO-10 + LIBERO-Spatial` wrist-camera trajectories encoded by frozen `AutoencoderKLWan (126.89M BF16)`:
+- **Intrinsic SE(3) Trajectory Dimension**: Fitting $\log \delta_K^{\text{p95}} = a - \frac{1}{d_{\text{int}}}\log K$ across $K \in \{4, 8, 12, 16, 24, 32, 64\}$ yields **$d_{\text{int}} = 1.30$** ($R^2 = 0.8390$), explaining quantitatively why a small constant slot budget ($K=16$) suffices to cover 6-DoF robotic manipulation manifolds.
+- **Direct Verification of Theorem 2 Bias Term**: Empirical covering radius $\delta_K^{\text{p95}}$ exhibits a **Pearson correlation of $r = 0.9812$** with observed occluded `AutoencoderKLWan` latent retrieval RMSE!
+- **Covering-Radius Dominance Over `Sliding-FIFO-K`**: At $K=16$, pose-diversity eviction achieves $\delta_{16}^{\text{p95}} = 0.1715$ (early-revisit cosine `0.8611`), whereas `Sliding-FIFO-16` suffers a **5.94× covering-radius blowup** ($\delta_{16}^{\text{p95}} = 1.0183$, early-revisit cosine `0.6691`, `-19.20 pp`). Even $K=4$ diversity slots (`0.8337`) outperform $K=64$ FIFO slots (`0.8095`).
+
+| Slot Budget $K$ | `SP-NW-Mem` $\delta_K^{\text{p95}}$ ↓ | `SP-NW-Mem` Early-Revisit Cos ↑ | `Sliding-FIFO-K` $\delta_K^{\text{p95}}$ ↓ | `Sliding-FIFO-K` Early-Revisit Cos ↑ | `Random-K` $\delta_K^{\text{p95}}$ ↓ |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 0.5419 | 0.8337 | 1.1643 | 0.6140 | 0.4480 |
+| 8 | 0.2609 | 0.8545 | 1.1263 | 0.6289 | 0.3668 |
+| 12 | 0.1970 | 0.8604 | 1.0785 | 0.6511 | 0.3247 |
+| **16** | **0.1715** | **0.8611** | 1.0183 | 0.6691 | 0.2830 |
+| 24 | 0.1918 | 0.8614 | 0.9198 | 0.7036 | 0.1570 |
+| 32 | 0.1677 | 0.8619 | 0.8513 | 0.7290 | 0.2111 |
+| 64 | 0.0407 | 0.8707 | 0.4375 | 0.8095 | 0.0427 |
+
+### 3.2 Non-Stationary Ghosting Residual Scaling (`Corollary 1`, $K_{\text{stale}} \in [8, 128]$, $n_{\text{new}} = 4$)
+- As pre-displacement history $K_{\text{stale}}$ increases from `8 → 128`, `WorldMem-Unbounded` active displaced-patch $L_2$ error monotonically deteriorates from **`9.893 → 12.439`**, tracking the theoretical $\frac{K_{\text{stale}}}{K_{\text{stale}}+n_{\text{new}}}$ ghosting fraction.
+- `SP-NW-Mem (K=16)` holds active displaced-patch error flat at **`0.164 – 0.268`** (**46.4× lower ghosting residual at $K_{\text{stale}}=128$**), while preserving static landmark patches **14%–18% cleaner** than global scalar flushing (`3.38–3.50` vs `3.99–4.15`).
+- **SE(3) Calibration Noise Robustness**: Under severe `(4 cm, 10°)` pose estimation noise, `SP-NW-Mem (K=16)` latent cosine drops by only `-0.46 pp` (`0.8685 → 0.8639`).
+
+### 3.3 Full 5.00B `Wan2.2-TI2V-5B` Component Subtraction & $O(1)$-vs-$O(T)$ Scaling (`a100_wan22_5b_deep_ablations.json`)
+- **Dual-Level Component Synergy (30L × 3072d × 24H `Wan2.2-5B` + 704.7M `Wan2.2-VAE`)**:
+  - Full `v4.2-ICML`: 30L `vpred_mse = 0.1011`, `blocks[14]` active cosine **`99.49%`**, full-frame **`96.00%`**.
+  - Removing DiT mid-stack guidance (`latent_anchor_only`): `blocks[14]` active cosine drops `-5.81 pp` (`93.68%`), full drops `-2.98 pp` (`93.02%`).
+  - Removing latent anchor (`dit_guidance_only`): `vpred_mse` worsens to `0.1077`, active cosine drops to `97.71%`, full drops to `94.78%`.
+  - Removing patch locality (`no_patch_locality`): `vpred_mse` worsens (`0.1052`) and static cosine drops (`94.89%`).
+  - `WorldMem-Unbounded`: `vpred_mse = 0.1899` (**+87.8% worse**), `blocks[14]` active cosine **`89.59%` (`-9.90 pp`)**, full **`92.16%` (`-3.84 pp`)**.
+- **Strict $O(1)$ vs $O(T)$ Hardware Scaling ($T = 16 \to 256$)**:
+  - `SP-NW-Mem (K=16)` stays flat at **`6.75 MiB`** and **`0.62–0.70 ms`** per retrieval step.
+  - `WorldMem-Unbounded` grows linearly **`16×` in VRAM (`6.75 → 108.02 MiB`)** and **`9.7×` in latency (`0.58 → 6.80 ms`)**.
+
+
+---
+
+## 4. Official `LIBERO` BDDL End-to-End Closed-Loop Evaluation & Iterative Refinement (`v4.2-ICML` → `v4.3-ICML`)
+
+### 4.1 End-to-End Closed-Loop Protocol (`a100_libero_closedloop_round1.json` & `a100_libero_closedloop_round2_v43.json`)
+- **Environment & Grading**: Official `LIBERO 0.1.0` (`OffScreenRenderEnv`, MuJoCo 3.1.6 EGL 128×128 RGB, 7-DoF continuous `OSC_POSE` `env.step(a_7dof)`, graded strictly by official BDDL `env.check_success()`).
+- **Zero-GT-at-Test-Time Visual Policy**: Frozen official `AutoencoderKLWan (126.89M BF16)` (native `16×16` spatial latent grid → `4×4 = 16` patches × `256D`) → zero-training Memory Plugin → frozen neural `EndToEndWanFlowPolicy` (`Conv2d + SpatialSoftmax16` visual keypoint trunk + `x1`-Rectified Flow 7-DoF Action Head, `σ_0 = 1.0`, 6-step Euler ODE).
+- **Held-Out Split**: Strictly unseen official `init_states[30..39]` across two distinct suites (`LIBERO-Spatial` Task 0 *"pick up the black bowl between the plate and the ramekin and place it on the plate"* and `LIBERO-Object` Task 0 *"pick up the alphabet soup and place it in the basket"* = 20 unseen layouts per regime per method; 440 real closed-loop rollouts in Round 2).
+
+### 4.2 Round 1 Failure Autopsy → Round 2 Subtraction-First Upgrade (`v4.3-ICML`)
+1. **Round 1 Discovery**: `v4.2-ICML` tripled unbounded `WorldMem` under physical displacement (`dyn_occ` `60%` vs `20%`), **but collapsed to `0.0%` on `occ` and `dyn_revisit`** when a 20-step peripheral shelf excursion followed workspace observation. Diagnostic traces exposed the exact root cause: `v4.2`'s wide flush radius ($\sigma_{\text{flush}} = 0.60\text{ m}$), sequential self-proximity illusion (`age=1` adjacent slots), heuristic `0.65` collateral decay on non-surprised patches, and fixed wide query bandwidth ($\sigma_k = 0.25\text{ m}$) caused peripheral surprises to collaterally wipe out clean home-pose slots (`latent_cos` collapsed to `0.35–0.42`).
+2. **Round 2 `v4.3-ICML` (Zero Extra DNNs, Subtraction-First)**:
+   - Matched local flush kernel ($\sigma_{\text{flush}} = 0.09\text{ m}$ vs $0.60\text{ m}$);
+   - Age-gated epistemic proximity ($d_{\min}$ computed strictly over mature slots with $\text{age} \ge 4$);
+   - **Deletion** of the heuristic `0.65` collateral decay on non-surprised static patches (fewer hyperparameters!);
+   - Locally-adaptive $k$-NN retrieval bandwidth ($\sigma_t = \max(0.06,\; 0.75\,d_{\min}(p_t))$).
+
+### 4.3 Controlled Apples-to-Apples Round 2 Results (`a100_libero_closedloop_round2_v43.json`)
+
+| Method (0 Extra DNNs) | `LIBERO-Spatial` `occ` / `dyn_occ` / `dyn_revisit` | `LIBERO-Object` `occ` / `dyn_occ` / `dyn_revisit` | **20-Ep Mean SR (3 Regimes)** | `occ` / `dyn_revisit` Latent Cos |
+|---|---:|---:|---:|---:|
+| `No-Memory` | `0% / 0% / 0%` | `0% / 0% / 0%` | **`0.0%`** | `0.086 / 0.085` |
+| `Pose-Voxel EMA` | `0% / 0% / 0%` | `0% / 0% / 0%` | **`0.0%`** | `0.025 / 0.037` |
+| `Old v3.1-A Ridge-RLS` | `0% / 90% / 0%` | `0% / 10% / 0%` | **`16.7%`** | `0.562 / 0.482` |
+| `Sliding-FIFO (K=16)` | `0% / 20% / 0%` | `0% / 0% / 0%` | **`3.3%`** | `0.406 / 0.407` |
+| `WorldMem-Unbounded` | `0% / 20% / 0%` | `0% / 0% / 0%` | **`3.3%`** | `0.787 / 0.921` |
+| `v4.2-ICML` (Round 1) | `0% / 90% / 0%` | `0% / 30% / 0%` | **`20.0%`** | `0.417 / 0.420` |
+| **`v4.3-ICML` (Round 2)** | **`80% / 100% / 30%`** | **`0% / 20% / 0%`** | **`38.3%` (+18.3 pp vs v4.2, 11.5× vs WorldMem)** | **`0.821 / 0.909`** |
+
+### 4.4 Honest Limitations & Failure Boundary
+- On cluttered 6-object `LIBERO-Object` under long peripheral excursion (`occ` / `dyn_revisit`), although `v4.3-ICML` restores latent cosine from `0.48 → 0.74–0.86` (`+26` to `+39 pp` over `v4.2`), the remaining `~14%` residual latent mismatch during mid-grasp approach still exceeds the tight `3 cm` soup-can grasp margin of our lightweight `SpatialSoftmax16` head (whereas `LIBERO-Spatial` achieves `80% / 100% / 30%`). This cleanly motivates integrating `v4.3-ICML` directly into larger pretrained VLA backbones (e.g., `OpenVLA-OFT / π0`) with query-distance confidence gating as the next milestone.

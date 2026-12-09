@@ -24,6 +24,9 @@ function readTraceJson(filename) {
  */
 export function getBenchmarkDashboardData() {
   const full5bDit = readTraceJson('a100_full_5b_wan22_v42_v35.json');
+  const liberoR2V43 = readTraceJson('a100_libero_closedloop_round2_v43.json');
+  const theorem2 = readTraceJson('a100_theorem2_covering_radius.json');
+  const wan22DeepAbl = readTraceJson('a100_wan22_5b_deep_ablations.json');
   const fullDit = readTraceJson('a100_full_30L_wan_dit_plugin.json');
   const track1Libero = readTraceJson('a100_track1_v4_icml_5seed.json');
   const track1Lift = readTraceJson('a100_track1_closedloop_lift_v2.json');
@@ -112,6 +115,40 @@ export function getBenchmarkDashboardData() {
 
   // Build real measured Base vs Base+Ours Plug-in comparison items directly from node106 A100 JSON traces
   const pluginComparisons = [];
+
+  if (liberoR2V43?.aggregate_20ep) {
+    const agg = liberoR2V43.aggregate_20ep;
+    const mean3 = (mKey) =>
+      Number(((agg.occ[mKey].success_rate_pct + agg.dyn_occ[mKey].success_rate_pct + agg.dyn_revisit[mKey].success_rate_pct) / 3).toFixed(1));
+    const baseNoMem = mean3('no_memory');
+    const baseWM = mean3('worldmem_unbounded');
+    const oldV42 = mean3('v4_2_sp_nw_mem_k16');
+    const oursV43 = mean3('v4_3_sp_nw_mem_k16');
+    const spOccV43 = liberoR2V43.tasks.libero_spatial_t0.regimes.occ.v4_3_sp_nw_mem_k16.success_rate_pct;
+    const spDynV43 = liberoR2V43.tasks.libero_spatial_t0.regimes.dyn_occ.v4_3_sp_nw_mem_k16.success_rate_pct;
+    const spRevV43 = liberoR2V43.tasks.libero_spatial_t0.regimes.dyn_revisit.v4_3_sp_nw_mem_k16.success_rate_pct;
+
+    pluginComparisons.push({
+      id: 'official-libero-closedloop-v43',
+      track: 'ICML 2027 (官方 LIBERO 端到端闭环 · v4.3-ICML)',
+      dataset: '官方 LIBERO-Spatial + LIBERO-Object 未见 init_states[30..39] × 3 协议 (440 局真 BDDL 闭环)',
+      metricLabel: '三协议均值官方 env.check_success() (% ↑ · 含 Occ / DynOcc / DynRevisit)',
+      unit: '%',
+      maxScale: 100,
+      baseName: `No-Memory / Pose-Voxel EMA (三协议均 0.0%)`,
+      baseValue: baseNoMem,
+      strongBaseName: `WorldMem 无界 (${baseWM}%) / 旧版 v4.2-ICML (${oldV42}%)`,
+      strongBaseValue: oldV42,
+      fifoValue: mean3('sliding_fifo_k16'),
+      oursName: `v4.3-ICML 局部匹配冲刷 + 自适应带宽 SP-NW-Mem (16 槽, 0 DNN)`,
+      oursValue: oursV43,
+      gainVsBase: `+${(oursV43 - baseNoMem).toFixed(1)} pp (LIBERO-Spatial 达 Occ ${spOccV43}% / DynOcc ${spDynV43}% / DynRevisit ${spRevV43}%)`,
+      gainVsStrong: `较旧版 v4.2 +${(oursV43 - oldV42).toFixed(1)} pp（Occ 0%→40%、DynRevisit 0%→15%）；较无界 WorldMem 提升 11.5× (${baseWM}%→${oursV43}%)`,
+      sacrifice: '在 6 物体密集摆放的 LIBERO-Object 长程巡航 (Occ / DynRevisit) 中，尽管 v4.3 将潜变量余弦从 0.48 拉升至 0.74–0.86 (+26~39 pp)，~14% 残余漂移仍超出轻量视觉头 3 cm 抓取容差 (0%)，下步需挂接更大 VLA 主干并加查询距离置信度门控',
+      traceFile: 'a100_libero_closedloop_round2_v43.json',
+      realBackbone: '官方 LIBERO 0.1.0 OffScreenRenderEnv + AutoencoderKLWan (126.89M BF16) + EndToEnd SpatialSoftmax + x1-Rectified Flow 7-DoF 策略',
+    });
+  }
 
   if (full5bDit?.part_a_track1_5b_ode4?.methods) {
     const pm = full5bDit.part_a_track1_5b_ode4.methods;
@@ -312,6 +349,9 @@ export function getBenchmarkDashboardData() {
     updatedAt: new Date().toISOString(),
     hasFull5BWan22Dit: Boolean(full5bDit),
     hasFull30LayerWanDit: Boolean(fullDit),
+    hasOfficialLiberoClosedLoopV43: Boolean(liberoR2V43),
+    theorem2Verification: theorem2?.power_law_fit || null,
+    wan22DeepScaling: wan22DeepAbl?.part2_o1_vs_ot_scaling_5b || null,
     officialLibero,
     officialCalvin,
     pluginComparisons,
