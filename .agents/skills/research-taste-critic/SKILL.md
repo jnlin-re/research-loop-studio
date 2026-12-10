@@ -28,6 +28,10 @@ Use this skill to act as a **ruthless, high-taste Area Chair (AC)** who grades r
    - Counteract this by anchoring `5.0/10` as the median submitted paper to ICML/NeurIPS/ICDCS (which gets rejected!) and requiring explicit hardware-budget grounding.
 4. **AI-Scientist Killer-Baseline & Falsifiability Audit** (*Lu et al., 2024, arXiv:2408.06292* & *Scientific Peer-Review Skill*):
    - Every review MUST name the **Killer Simple Baseline** — the 5-line trivial heuristic a skeptical Reviewer #2 will demand (e.g., exponential moving average, static frame subsampling, uniform step reduction, or simple pose-nearest-neighbor lookup) — and verify why the proposed idea strictly dominates it.
+5. **The Three Embodied Research Taste Rulers** (*Embodied AI First-Principles Filter*):
+   - **Ruler 1 — Free External Exponential Scaling Ride**: Does the method ride foundation VLM / Video World Model scaling for free (zero architecture-bound retraining, improving automatically when next year's base model or web video data doubles), rather than crafting a checkpoint-specific module that expires on the next backbone?
+   - **Ruler 2 — Eliminating the Human Data Bottleneck vs. Cosmetic Benchmark Error**: Does it reduce expensive human VR teleoperation / manual reward & data curation (e.g., unlocking zero-shot multi-step composition, autonomous OOD rollout self-curation, or rollout-to-distill flywheels), or at minimum prove its necessity as an enabler of autonomous rollout reliability?
+   - **Ruler 3 — Respecting Physical Fast/Slow Timescale Hierarchy**: Does it honor biological & physical separation between a slow (`0.5–2 Hz`) semantic/world-state cortex and a fast (`50–500 Hz`) local visuomotor/proprioceptive contact cerebellum, never stalling high-frequency reactive control or overriding local contact feedback with stale global views?
 
 ---
 
@@ -59,10 +63,11 @@ Whenever invoked on a candidate idea (or an idea evolution tree):
 
 1. **Read Context**: Inspect the candidate idea's core mechanism, target venue, hardware budget, and linked source papers.
 2. **Run Adversarial Reviewer #2 Stress Test**:
-   - Write down **3 Sharp Attacks**:
-     1. *The Killer Trivial Baseline Attack* ("Why not just use a 5-line pose key-value buffer / EMA / static early-exit instead of RLS / Slack-EDF?")
-     2. *The Boundary Breakdown Attack* ("What happens when the occluded object *moves* dynamically or camera pose $\theta_t$ has noise / drift? What happens when cloud link drops for `> 1` full action chunk?")
-     3. *The Venue Rigor Attack* ("For ICML: where is the formal regret / conditioning / representation-bias theorem? For ICDCS: where is the multi-robot queueing stability bound & exact wire-serialization overhead?")
+   - Write down **3 Sharp Attacks + 3 Embodied Ruler Checks**:
+     1. *The Killer Trivial Baseline Attack* ("Why not just use a 5-line pose key-value buffer / EMA / static early-exit / surface clause split?")
+     2. *The Boundary Breakdown Attack* ("What happens when the occluded object *moves*, gripper phase changes, camera pose drifts, or discourse order inverts with negation?")
+     3. *The Venue & Code–Paper Consistency Attack* ("Do the definitions, algorithms, and theorems in Sections 3–4 match the exact code & experiments in Section 5 bit-for-bit, with paired hypothesis tests and zero oracle leaks?")
+     4. *The 3 Embodied Taste Rulers Check* (Score Ruler 1: Free Scaling Ride, Ruler 2: Human Data Bottleneck / Autonomous Composition Leverage, Ruler 3: Fast/Slow Timescale Hierarchy honestly without inflation).
 3. **Assign 6-Axis Calibrated Scores**: Compute weighted score (`0.20*E + 0.22*S + 0.16*C + 0.16*F + 0.13*V + 0.13*L`) and AC verdict.
 4. **Synthesize Subtraction-First Next Iteration (`v_next`)**:
    - **Rule of Non-Bloat**: You are FORBIDDEN from adding a new neural network to fix a weakness! Every upgrade must either:

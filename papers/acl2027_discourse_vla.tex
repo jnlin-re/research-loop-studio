@@ -1,0 +1,395 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,multirow,graphicx,xcolor,hyperref}
+\usepackage{algorithm,algorithmic}
+\usepackage{microtype}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{definition}{Definition}
+
+\title{\textbf{Decay the Predicate, Transport the Referent, Excise the Pink Elephant:\\Zero-Parameter Sink-Free Discourse Gating for Frozen Vision-Language-Action Models}}
+\author{Anonymous ACL 2027 Submission}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Generalist Vision-Language-Action (VLA) flow models such as $\pi_0$ and $\pi_{0.5}$ condition high-frequency continuous visuomotor control on a frozen pretrained Vision-Language Model (VLM) prefix. However, because VLM instruction tokens remain static throughout an episode, multi-clause compositional instructions induce an acute \emph{Embodied Discourse Trilemma} at test time: (i) static full-prompt conditioning leaks attention onto already-completed and not-yet-active action predicates (\emph{semantic ghosting}) and fails under temporal subordination (\emph{``Before $B$, $A$''}, \emph{``$B$ after $A$''}); (ii) naively feeding isolated active clauses (\emph{Clause-Split}) severs cross-clause anaphoric coreference (\emph{``turn on the stove and put the bowl on \textbf{it}''}, \emph{``put \textbf{it} inside \textbf{there}''}) and drops sentence-scope safety constraints; and (iii) surface regex splitters misparse implicit lexical avoidance (\emph{``keeping clear of $Z$''}, \emph{``leaving $Z$ untouched''}) as the first manipulation subgoal (\emph{Pink-Elephant attraction}) while breaking on noun-phrase coordination (\emph{``yellow and white mug''}).
+
+We resolve this trilemma with \textbf{Sink-Free Referent-Transported Discourse \& Guardrail Gating (\texttt{v3.6-ACL})}, a \emph{training-free, zero-added-neural-network, single-parameter} ($\beta{=}12.0$) test-time primitive for frozen VLAs. First, a self-contained closed-class functional-grammar syntactic transducer (requiring zero domain object nouns and zero external NLP models) detaches fronted, medial, and trailing explicit/implicit exclusionary spans $\mathcal{I}_{\mathrm{inv}}$, disambiguates verbal-head from NP-internal coordination, and topologically orders bidirectional temporal subordination into true execution order $[C_1,\dots,C_K]$. Second, we uncover an \emph{Attention-Sink Coreference Hijacking} phenomenon inside native 18-layer 2B \texttt{PaliGemma}: position-0 \texttt{<bos>} absorbs $39.1\%\text{--}83.2\%$ of raw anaphoric self-attention ($54.9\%$ mean across layers 9--16, yielding $0.0\%$ Top-1 antecedent recall when \texttt{<bos>} is included), while naive $1/L$ column subtraction introduces lower-triangular positional distortion. We prove and validate that parameter-free Bayes conditional sink-free renormalization $\tilde{A}_{q \to i} = A^{\mathrm{PG}}_{q \to i}\mathbf{1}[i \ge 1]/(1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)$ cancels the \texttt{<bos>} logit sink with exact intra-clause odds invariance, enabling direct embedding-space referent transport $\tilde{e}_q \leftarrow e_{i^*(q)}$ into active anaphor slots. Third, we identify \emph{Ironic Pink-Elephant Attraction} in positive-demonstration-trained VLAs---where leaving negated hazard nouns unmasked attracts the action expert toward the forbidden object---and eliminate it by suppressing detached $\mathcal{I}_{\mathrm{inv}}$ alongside inactive predicates via a unified log-mask tilt $b_{t,i} = -\beta(1 - g_{t,i})$ across all 18 \texttt{PaliGemma-2B} prefix layers and all 18 \texttt{Gemma-300M} Flow Expert layers, driven at $1\text{--}2\,\text{Hz}$ by a 100\% causal onboard phase detector and $20\,\text{Hz}$ inter-skill homing reflex while preserving exact single-clause neural identity ($b_t \equiv 0$ when $K{=}1$ and $\mathcal{I}_{\mathrm{inv}}{=}\emptyset$). Across a 48-template intrinsic benchmark on native 2B \texttt{PaliGemma} ($100.0\%$ clause and safety-span exact match vs.\ $25.0\%$/$64.6\%$ for regex; coreference Recall@1 lifted from $0.0\% \to 80.5\%$, $p = 2.33{\times}10^{-10}$) and 250 paired closed-loop MuJoCo rollouts on frozen 3.6B $\pi_{0.5}$ across \texttt{LIBERO-Goal} and \texttt{LIBERO-10}, \texttt{v3.6-ACL} lifts multi-clause Safe Success Rate from $16.0\%$ (static, $p{=}0.0044$) and $24.0\%$ (surface L$\to$R, $p{=}0.0074$) to $\mathbf{68.0\%}$ ($56.0\%$ for \texttt{Clause-Split} and \texttt{Raw PaliGemma}), reaching $\mathbf{80.0\%}$ on safety-constrained regimes (\texttt{R4+R5}, vs.\ $10.0\%$ unguarded, $p{=}0.0156$, and $40.0\%$ \texttt{Clause-Split}) and $\mathbf{100.0\%}$ ($5/5$ vs.\ $0/5$) on shared-tabletop multi-surface \emph{``put the bowl on it''} binding ($83.3\%$ vs.\ $16.7\%$/$0.0\%$ across all six \emph{``on it''} episodes) at $+0.55\,\text{ms}$ net per-chunk overhead and $100.0\%$ atomic preservation.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+Recent generalist Vision-Language-Action (VLA) policies---including OpenVLA~\cite{kim2024openvla,kim2025openvlaoft}, Video Prediction Policy~\cite{hu2024vpp}, Unified Video Action~\cite{li2025uva}, $\pi_0$~\cite{black2024pi0}, and $\pi_{0.5}$~\cite{intelligence2025pi05}---unlock broad visuomotor manipulation by pairing a pretrained multimodal foundation backbone with continuous action-chunk decoding (e.g., Rectified Flow matching at $20\text{--}50\,\text{Hz}$). In natural human--robot interaction, users rarely issue isolated atomic imperatives; instead, they specify multi-step compositional goals interwoven with temporal subordination, anaphoric pronouns, noun-phrase coordination, and global safety guardrails:
+\begin{quote}
+\small\itshape
+``Keeping clear of the wine bottle, open the top drawer, pick up the black bowl, and put \textbf{it} inside \textbf{there}.''
+\end{quote}
+
+Despite billions of VLM parameters, deployed VLAs encode the entire instruction once as a \emph{time-invariant} prefix key--value (KV) cache throughout an episode $t = 1,\dots,T$. While static language conditioning suffices on single-goal benchmarks or tasks where unique tabletop layouts offer visual shortcuts~\cite{liu2023libero,zhou2025liberopro}, it breaks down under genuine compositional discourse on shared workspaces:
+\begin{enumerate}
+  \item \textbf{Semantic Ghosting \& Temporal Inversion}: Under static conditioning, completed Clause-1 action verbs (\emph{``turn on''}) and future Clause-3 verbs compete continuously with the active Clause-2 predicate across cross-attention layers. Moreover, when surface word order diverges from execution order---both fronted (\emph{``Before $B$, $A$''}) and clause-medial (\emph{``$B$ after $A$''}, \emph{``$B$ once $A$''})---static policies and surface left-to-right token decay execute subgoals out of order.
+  \item \textbf{Failure of Isolated Clause Splitting on Anaphora}: A natural engineering baseline is to split the prompt into clauses $[C_1,\dots,C_K]$ and feed only the active substring $C_{k_t}$ to the VLA preprocessor (\texttt{Clause-Split}). Yet natural discourse binds entities across clauses via pronominal and locative anaphors (\emph{``put the bowl on \textbf{it}''}, \emph{``put \textbf{it} inside \textbf{there}''}). Stripping $C_{<k_t}$ severs the antecedent noun (\emph{``stove''}, \emph{``top drawer''}), leaving \emph{``it''} ungrounded amidst competing workspace surfaces (\texttt{plate}, \texttt{stove}, \texttt{cabinet}) while discarding sentence-level safety modifiers.
+  \item \textbf{Implicit Negation \& Pink-Elephant Misparsing}: Safety constraints appear freely in fronted, parenthetical, or trailing positions using either explicit negation (\emph{``without touching $Z$''}, \emph{``do not move $Z$''}) or implicit lexical avoidance (\emph{``keeping clear of $Z$''}, \emph{``leaving $Z$ untouched''}, \emph{``aside from $Z$''}). Unguarded clause decay erases trailing constraints during early subgoals and fronted constraints during later subgoals; worse, regex splitters that miss fronted implicit avoidance parse \emph{``Keeping clear of the wine bottle''} as \emph{Active Subgoal~1}, actively steering the robot toward the forbidden hazard $Z$.
+\end{enumerate}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/acl_fig1_architecture.pdf}
+  \caption{\textbf{Overview of \texttt{v3.6-ACL} Dual-Timescale Discourse Gating on frozen 3.6B $\pi_{0.5}$~\cite{intelligence2025pi05}.} \textbf{(a)} At slow $1\text{--}2\,\text{Hz}$ action-chunk boundaries, a zero-DNN closed-class syntactic transducer detaches exclusionary guardrail spans $\mathcal{I}_{\mathrm{inv}}$ and orders $[C_1,\dots,C_K]$; a single ($16.8\,\text{ms}$) pure-text pass on native 2B \texttt{PaliGemma} removes position-0 \texttt{<bos>} logit sinks via zero-parameter conditional renormalization to transport antecedent embeddings $\tilde{e}_q \leftarrow e_{i^*(q)}$ into active anaphors; and an onboard causal phase detector updates $k_t$ to inject a 1-parameter log-mask tilt $b_{t,i} = -\beta(1 - g_{t,i})$ ($\beta{=}12.0$) into \emph{both} 18-layer \texttt{PaliGemma-2B} bidirectional prefix self-attention and 18-layer \texttt{Gemma-300M} Flow Expert cross-attention. \textbf{(b)} Resolution of the Embodied Discourse Trilemma across ordering (\texttt{R2}), anaphora (\texttt{R3}), Pink-Elephant implicit safety (\texttt{R4/R5}), and single-clause identity (\texttt{R6}).}
+  \label{fig:arch}
+\end{figure*}
+
+Invoking an external cloud LLM or fine-tuning learned gating networks at every control step violates real-time $20\text{--}50\,\text{Hz}$ actuation budgets and sacrifices zero-shot backbone compatibility. Instead, guided by a subtraction-first design principle---adding \emph{zero trainable neural parameters} and avoiding external parser dependencies---we ask: \emph{can a frozen VLA resolve multi-clause ordering, multi-anaphor coreference, and implicit safety invariance natively using its own internal VLM self-attention and a single scalar attention-mask parameter?}
+
+\paragraph{Contributions.} We introduce \textbf{\texttt{v3.6-ACL}} (Figure~\ref{fig:arch}) and make four contributions to embodied language grounding:
+\begin{itemize}
+  \item \textbf{Closed-Class Functional-Grammar Transducer (Section~\ref{sec:parser})}: We design a self-contained syntactic transducer using \emph{zero} domain object-noun lexicons and \emph{zero} external NLP packages. It detaches fronted, medial, and trailing explicit and implicit safety-invariant spans $m_{\mathrm{inv}}$ prior to coordination splitting, disambiguates verbal-head coordination from NP-internal \emph{``and''}, and recursively orders fronted and clause-medial temporal subordinators into execution order $[C_1,\dots,C_K]$.
+  \item \textbf{Attention-Sink Coreference Hijacking, Conditional Sink Cancellation \& Embedding Transport (Section~\ref{sec:coref})}: Probing all $18\text{ layers} \times 8\text{ heads}$ of frozen 2B \texttt{PaliGemma} inside $\pi_{0.5}$, we show that raw self-attention from pronouns (\emph{``it''}, \emph{``there''}, \emph{``inside''}) is $100\%$ hijacked by position-0 \texttt{<bos>} attention sinks~\cite{xiao2024streamingllm}. Closed-form conditional sink-free renormalization $\tilde{A}_{q \to i} = A^{\mathrm{PG}}_{q \to i}\mathbf{1}[i \ge 1]/(1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)$ cancels the \texttt{<bos>} logit sink with zero parameters and zero triangular distortion, driving embedding-space referent transport $\tilde{e}_q \leftarrow e_{i^*(q)}$ for both single and dual anaphors (\emph{``put it inside there''}).
+  \item \textbf{Pink-Elephant Guardrail Excision, 1-Parameter Dual-Stack Tilting \& Theory (Sections~\ref{sec:tilting}--\ref{sec:theory})}: We show that positive-demonstration-trained VLAs exhibit \emph{ironic Pink-Elephant attraction} toward unmasked negated nouns, and resolve it by excising detached $\mathcal{I}_{\mathrm{inv}}$ alongside inactive predicates via a single non-positive log-attention tilt $b_{t,i} = -\beta(1 - g_{t,i})$ ($\beta{=}12.0$) hooked into \texttt{PI05Pytorch.\_prepare\_attention\_masks\_4d}. We prove exact conditional sink cancellation with intra-clause odds invariance (Proposition~\ref{prop:sink}), intra-active odds invariance, $O(e^{-\beta})$ ghosting/hazard suppression, and bit-exact single-clause identity (Proposition~\ref{prop:tilt}).
+  \item \textbf{Intrinsic \& Closed-Loop Physical Validation on Frozen 3.6B $\pi_{0.5}$ (Section~\ref{sec:exp})}: We evaluate a 48-template intrinsic benchmark on native 2B \texttt{PaliGemma} and 250 paired closed-loop MuJoCo rollouts (210 main + 40 mechanism ablations) across \texttt{LIBERO-Goal} and \texttt{LIBERO-10}~\cite{liu2023libero} using a 100\% causal onboard $1\text{--}2\,\text{Hz}$ phase detector, reporting 95\% Wilson confidence intervals, exact paired McNemar tests, and Holm--Bonferroni corrections against six competitive baselines.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+\paragraph{Language Conditioning in Generalist VLAs and World Action Models.}
+Modern visuomotor foundation policies---Diffusion Policy~\cite{chi2023diffusionpolicy}, OpenVLA~\cite{kim2024openvla}, OpenVLA-OFT~\cite{kim2025openvlaoft}, VPP~\cite{hu2024vpp}, UVA~\cite{li2025uva}, DreamGen~\cite{jang2025dreamgen}, \texttt{Wan2.2}~\cite{wan2025wan}, $\pi_0$~\cite{black2024pi0}, and $\pi_{0.5}$~\cite{intelligence2025pi05}---achieve strong single-instruction manipulation on \texttt{LIBERO}~\cite{liu2023libero} and sequential atomic chains in \texttt{CALVIN}~\cite{mees2022calvin}. Notably, $\pi_{0.5}$~\cite{intelligence2025pi05} couples a 2B \texttt{PaliGemma} VLM prefix (with bidirectional image--language prefix self-attention) to a 300M \texttt{Gemma} Flow-Matching Action Expert via cross-attention. Yet recent robustness evaluations---\texttt{LIBERO-PRO}~\cite{zhou2025liberopro}, \texttt{LIBERO-Pro2.0}~\cite{zhou2026liberopro2}, and \texttt{RoboMME}~\cite{dai2026robomme}---reveal that frozen VLAs rely heavily on initial-scene correlations and struggle when multi-stage execution requires tracking non-Markovian progress without visual shortcuts.
+
+\paragraph{Test-Time State Progression \& Episodic Memory.}
+Test-time state update mechanisms---including Test-Time Training (TTT)~\cite{sun2024ttt}, Titans~\cite{behrouz2025titans}, Gated DeltaNet~\cite{yang2024gateddeltanet}, WorldMem~\cite{xiao2025worldmem}, MemoryVLA~\cite{shi2025memoryvla}, and Embodied-SlotSSM~\cite{chung2025slotssm}---compress visual history into recurrent or slot states, typically requiring end-to-end training on visual tokens. Orthogonal to visual episodic memory, we address \emph{linguistic discourse state progression} inside frozen VLA attention masks: deciding which natural-language predicates to suppress and which cross-clause antecedents and safety invariants to preserve as physical subgoals complete.
+
+\paragraph{Attention Sinks \& Training-Free Attention Steering.}
+Xiao et al.~\cite{xiao2024streamingllm} demonstrated that autoregressive LLMs allocate disproportionate attention mass to initial tokens (\texttt{<bos>}) as global \emph{attention sinks} to absorb excess softmax probability when no semantic target applies. While StreamingLLM preserves sink tokens to stabilize sliding-window KV caches, we discover a dual pathology inside VLA language encoders: position-0 sinks \emph{hijack} cross-clause anaphoric attention queries, masking true referent nouns when self-attention is read out for coreference resolution. Our closed-form conditional sink-free renormalization cancels \texttt{<bos>} hijacking without stopword lists, triangular positional distortion, or fine-tuning.
+
+\section{Method: \texttt{v3.6-ACL} Discourse Gating}
+\label{sec:method}
+Consider a frozen VLA policy $\pi_\theta(a_{t:t+H-1} \mid o_t, \mathcal{T})$ executing a natural-language instruction $\mathcal{T}$ tokenized into $L$ subword tokens $w_{1:L}$ (padded to length $L_{\mathrm{pad}}$ in the VLM prefix after $N_{\mathrm{img}}$ visual tokens; in $\pi_{0.5}$, $N_{\mathrm{img}} = 2 \times 256 = 512$ dual-camera SigLIP tokens). Respecting the physical separation between slow semantic discourse tracking and fast continuous control, \texttt{v3.6-ACL} operates on two timescales (Figure~\ref{fig:arch}a):
+\begin{itemize}
+  \item \textbf{Once per episode ($t{=}0$, $16.8\,\text{ms}$)}: Parses $\mathcal{T}$ into safety-invariant token indices $\mathcal{I}_{\mathrm{inv}}$ and execution-ordered action clauses $[\mathcal{I}(C_1),\dots,\mathcal{I}(C_K)]$, and runs one pure-text forward pass through frozen 2B \texttt{PaliGemma} to precompute sink-free referent bindings $i^*(q)$ and affinities $r_i^{\mathrm{debias}}(k) \in [0, 1]$ for all $k \in \{1,\dots,K\}$.
+  \item \textbf{At $1\text{--}2\,\text{Hz}$ action-chunk boundaries ($+0.55\,\text{ms}$ net over static RPC, $2.77\,\text{ms}$ total)}: Updates the active subgoal index $k_t \in \{1,\dots,K\}$ solely from onboard causal proprioception and SigLIP visual innovation, transports resolved antecedent embeddings $\tilde{e}_q \leftarrow e_{w(i^*(q))}$, forms the 1-parameter retention vector $g_t \in [0, 1]^{L_{\mathrm{pad}}}$, and tilts language key columns $[N_{\mathrm{img}} : N_{\mathrm{img}} + L_{\mathrm{pad}}]$ by $b_{t,i} = -\beta(1 - g_{t,i})$ across all 18 prefix and 18 flow-expert layers during $20\text{--}50\,\text{Hz}$ chunk generation.
+\end{itemize}
+
+\subsection{Closed-Class Functional-Grammar Clause \& Safety-Invariant Transducer}
+\label{sec:parser}
+Deployed robot environments often run offline without heavy NLP dependencies (\texttt{spaCy}/\texttt{Stanza}), while regex templates tuned on fixed phrases (\texttt{v3.5}) fail in three ways: (1) truncating the prefix before \texttt{without} erases the entire command when negation is fronted; (2) missing implicit lexical avoidance turns \emph{``Keeping clear of $Z$''} into Subgoal~1; and (3) splitting blindly on \emph{``and''} fractures NP-internal coordination (\emph{``put the yellow \underline{and} white mug\dots''}). Crucially, English clause boundaries, temporal subordination, and exclusionary modifiers are governed by \emph{closed-class functional heads} and general verbal inflection---requiring \emph{zero} domain object-noun hardcoding.
+
+\paragraph{Step 1: Positional-Agnostic Safety-Invariant Detachment ($m_{\mathrm{inv}}$).}
+Before splitting action clauses, our transducer scans $\mathcal{T}$ for two closed-class families of global safety modifiers anywhere in the sentence (fronted, parenthetical/medial, or trailing):
+\begin{enumerate}
+  \item \textbf{Post-nominal state preservation}: \texttt{leave/leaving/\allowbreak keep/keeping} $\langle\text{NP}\rangle$ $\langle\text{Adj}_{\mathrm{safe}}\rangle$, where $\text{Adj}_{\mathrm{safe}} \in \{\texttt{untouched}, \texttt{undisturbed}, \texttt{alone}, \texttt{intact}, \texttt{unmoved}, \texttt{safe}, \texttt{unharmed}\}$ (cleanly distinguishing \emph{``keep the wine bottle untouched''} from action imperatives like \emph{``keep the bowl on the plate''}).
+  \item \textbf{Explicit negation \& implicit prepositional/lexical avoidance}: cues headed by \texttt{without}, \texttt{do not / don't / never}, \texttt{avoid(ing) / bypass(ing) / spare(ing)}, \texttt{keep(ing) / stay(ing) / steer(ing) clear/away of/from}, and \texttt{except (for) / aside from / apart from / other than}. The right boundary extends to the earliest punctuation delimiter (\texttt{,;.)}) or clause-level coordinator/subordinator whose right-hand side begins with a verbal predicate, preserving NP coordination inside the safety complement (\emph{``without touching the bowl and mug''}).
+\end{enumerate}
+Excising detected safety spans yields token mask $\mathcal{I}_{\mathrm{inv}}$ along with an exact character-index map $\pi_{\mathrm{orig}}: \{1,\dots,|\mathcal{T}_{\mathrm{rem}}|\} \to \{1,\dots,|\mathcal{T}|\}$ from the remaining action string $\mathcal{T}_{\mathrm{rem}}$ back to $\mathcal{T}$.
+
+\paragraph{Step 2: Verbal-Head Disambiguation \& Recursive Topological Ordering.}
+On $\mathcal{T}_{\mathrm{rem}}$, let $\mathrm{HasVerb}(u)$ check for at least one manipulation predicate from a domain-agnostic 80-lemma English manipulation verb inventory (imperative or \texttt{-ing} gerund via closed-class inflectional stemming, not preceded by a determiner $d \in \{\texttt{the},\texttt{a},\texttt{an},\dots\}$), and let $\mathrm{StartsVerb}(v)$ hold iff $v$ begins with a verbal head after optional closed-class sequencing/manner adverbs (\texttt{first}, \texttt{then}, \texttt{carefully}, \texttt{next} when not spatial \texttt{next to}). Our recursive parser $\mathcal{P}(u)$ maps $\mathcal{T}_{\mathrm{rem}}$ to execution-ordered spans $[C_1,\dots,C_K]$:
+\begin{enumerate}
+  \item \textbf{Fronted temporal subordination}: If $u$ begins with $s \in \{\texttt{before}, \texttt{after}, \texttt{once}, \texttt{as soon as}\}$ followed by $u_1, u_2$ with $\mathrm{HasVerb}(u_1) \land \mathrm{HasVerb}(u_2)$, then $\mathcal{P}(\texttt{before } u_1, u_2) = \mathcal{P}(u_2) \oplus \mathcal{P}(u_1)$, whereas $\mathcal{P}(\texttt{after/once } u_1, u_2) = \mathcal{P}(u_1) \oplus \mathcal{P}(u_2)$.
+  \item \textbf{Verbal-head coordination}: Split top-level sequential delimiters (\texttt{;}, \texttt{and then}, \texttt{then}, \texttt{and finally}), and split on bare \texttt{and} or serial comma \texttt{,} \emph{if and only if} $\mathrm{HasVerb}(u_{\mathrm{L}}) \land \mathrm{StartsVerb}(u_{\mathrm{R}})$. Thus \emph{``yellow and white mug''} and \emph{``alphabet soup and the tomato sauce''} remain intact ($\neg\mathrm{StartsVerb}(u_{\mathrm{R}})$), while \emph{``open the drawer, pick up the bowl, and put it inside''} splits cleanly into $K{=}3$ clauses.
+  \item \textbf{Clause-medial temporal subordination}: For medial $u_1 \;\langle s\rangle\; u_2$ with $\mathrm{HasVerb}(u_1) \land \mathrm{StartsVerb}(u_2)$, $\mathcal{P}(u_1 \texttt{ before } u_2) = \mathcal{P}(u_1) \oplus \mathcal{P}(u_2)$ and $\mathcal{P}(u_1 \texttt{ after/once } u_2) = \mathcal{P}(u_2) \oplus \mathcal{P}(u_1)$, handling 3-clause mixed chains such as \emph{``After $A$, $B$ before $C$''} $\to [A, B, C]$.
+\end{enumerate}
+Mapping $[C_1,\dots,C_K]$ through $\pi_{\mathrm{orig}}$ onto subword spans produces disjoint token index sets $\mathcal{I}(C_1),\dots,\mathcal{I}(C_K) \subseteq \{1,\dots,L\} \setminus \mathcal{I}_{\mathrm{inv}}$.
+
+\subsection{Sink-Free Conditional Attention \& Embedding Referent Transport on Native \texttt{PaliGemma-2B}}
+\label{sec:coref}
+When execution advances to clause $k \ge 2$, completed action predicates in $\mathcal{C}_{<k} = \bigcup_{m < k} \mathcal{I}(C_m)$ must be suppressed to eliminate semantic ghosting, while closed-class anaphors $\mathcal{Q}_{\mathrm{ana}}(C_k)$---comprising pronominal/locative substitutes $\mathcal{Q}_{\mathrm{pron}}(C_k)$ (\texttt{it, its, them, that, one, there, here}, where \texttt{that} is excluded when acting as a pre-nominal determiner) and standalone intransitive spatial particles (\texttt{inside} when not governing an explicit NP/\texttt{there})---must bind to their antecedent entities in $\mathcal{C}_{<k}$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/acl_fig2_paligemma_sink.pdf}
+  \caption{\textbf{Attention-Sink Coreference Hijacking and Zero-Parameter Conditional Sink Removal inside frozen 2B \texttt{PaliGemma} (18L$\times$8H).} \textbf{(a)} Raw head-averaged self-attention $A^{\mathrm{PG}}$ (layers 9--16) concentrates $42.5\%\text{--}83.0\%$ ($54.9\%$ mean) probability mass onto position-0 \texttt{<bos>}, starving the true antecedent \emph{``stove''} at query \emph{``it''} ($0.0\%$ Top-1 recall with \texttt{<bos>}). \textbf{(b)} Closed-form conditional sink-free renormalization $\tilde{A}_{q \to i} = A^{\mathrm{PG}}_{q \to i}\mathbf{1}[i \ge 1]/(1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)$ (Eq.~\eqref{eq:debias}, zero hyperparameters, zero stopword lists) zeroes \texttt{<bos>} without lower-triangular length distortion and sharply recovers \emph{``it''} $\to$ \emph{``stove''} ($0.18$, \texttt{<bos>}${=}0$). \textbf{(c)} Layer 1--18 Antecedent Recall@1 and \texttt{<bos>} sink mass across all 48 intrinsic templates ($N{=}41$ anaphors).}
+  \label{fig:sink}
+\end{figure*}
+
+Rather than loading an external coreference model, we run a single ($16.8\,\text{ms}$) pure-text pass on $\pi_{0.5}$'s own frozen 18-layer 2B \texttt{PaliGemma} language tower and average attention matrices across mid-to-upper semantic layers $\mathcal{L}_{\mathrm{sem}} = \{9,\dots,16\}$ (0-indexed \texttt{8..15}) and all $H{=}8$ heads:
+\begin{equation}
+  A^{\mathrm{PG}}_{q \to i} = \frac{1}{|\mathcal{L}_{\mathrm{sem}}|\,H} \sum_{\ell \in \mathcal{L}_{\mathrm{sem}}} \sum_{h=1}^H A^{(\ell,h)}_{q \to i} \in [0, 1]^{L \times L}.
+  \label{eq:apg}
+\end{equation}
+As shown in Figure~\ref{fig:sink}a, raw $A^{\mathrm{PG}}_{q \to i}$ fails completely when read out over $\{0\} \cup \mathcal{C}_{<k}$: because \texttt{PaliGemma-2B} uses causal Gemma pretraining, query rows allocate $39.1\%\text{--}83.2\%$ ($54.9\%$ mean in L9--16) of their probability mass onto position-0 \texttt{<bos>}, yielding $0.0\%$ ($0/41$) Top-1 antecedent recall. Moreover, naive full-matrix column subtraction $A^{\mathrm{PG}}_{q \to i} - \frac{1}{L}\sum_{q'} A^{\mathrm{PG}}_{q' \to i}$ suffers lower-triangular length bias $\frac{L-i}{L}$ on causal matrices (under-subtracting late clauses relative to early clauses) and mixes rows with unequal non-sink probability budgets $1 - A^{\mathrm{PG}}_{q \to 0}$.
+
+Instead, cancelling the \texttt{<bos>} logit sink ($\ell_{q \to 0} \to -\infty$) in closed form yields \emph{zero-parameter Bayes conditional sink-free renormalization} over content tokens $i \ge 1$ (using symmetric causal lookup $A(q,i) := A_{q \to i}$ if $i \le q$ else $A_{i \to q}$ for surface-inverted clauses \emph{``$B$ after $A$''}):
+\begin{equation}
+  \tilde{A}_{q \to i} = \frac{A^{\mathrm{PG}}_{q \to i}\,\mathbf{1}[i \ge 1]}{1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon}.
+  \label{eq:debias}
+\end{equation}
+For each pronominal/locative anaphor $q \in \mathcal{Q}_{\mathrm{pron}}(C_k)$, let $i^*(q) = \arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} \tilde{A}(q, i)$ denote the resolved antecedent subword and $w(i^*(q)) \subseteq \mathcal{C}_{<k}$ its parent SentencePiece word span. Simply leaving $w(i^*(q))$ unmasked inside $\mathcal{C}_{<k}$ places the antecedent noun \emph{before} $C_k$'s imperative verb in RoPE order (e.g., \emph{``[the stove] put the bowl on [it]''}, creating SVO subject-position interference while leaving the pronoun \emph{``it''} ungrounded). Instead, \texttt{v3.6-ACL} hooks \texttt{embed\_language\_tokens} inside \texttt{PI05Pytorch.embed\_prefix} to transport the frozen antecedent word embedding directly into slot $q$:
+\begin{equation}
+  \tilde{e}_q \leftarrow \frac{1}{|w(i^*(q))|}\sum_{i \in w(i^*(q))} e_i, \qquad \forall\, q \in \mathcal{Q}_{\mathrm{pron}}(C_{k_t}),
+  \label{eq:rdebias}
+\end{equation}
+while for standalone intransitive particles ($q \in \mathcal{Q}_{\mathrm{ana}}(C_k) \setminus \mathcal{Q}_{\mathrm{pron}}(C_k)$, e.g., \emph{``put the bowl inside''}), per-anaphor normalized affinity $r_i^{\mathrm{debias}}(k) = \max_{w(i')=w(i)} \max_q \frac{\tilde{A}(q, i')}{\max_{j \in \mathcal{C}_{<k}} \tilde{A}(q, j) + \varepsilon}$ retains the antecedent inside $\mathcal{C}_{<k}$ ($r_i^{\mathrm{debias}}(k) := 0$ once all anaphors in $C_k$ are bound via Eq.~\eqref{eq:rdebias}).
+
+\subsection{Pink-Elephant Guardrail Excision, 1-Parameter Dual-Stack Tilting \& Fast/Slow Control}
+\label{sec:tilting}
+\paragraph{Ironic Pink-Elephant Attraction \& 1-Parameter Dual-Stack Logit Tilting.}
+Generalist VLAs fine-tuned exclusively on positive target-reaching demonstrations (such as \texttt{LIBERO}, which contains zero negative trajectories) exhibit an acute \emph{ironic Pink-Elephant pathology}: when an exclusionary span $\mathcal{I}_{\mathrm{inv}}$ (\emph{``without touching the wine bottle''}, \emph{``leaving the wine bottle untouched''}) remains unmasked ($g_{\mathrm{inv}}{=}1$) or positively boosted (\texttt{v3.5}), the action expert attends to the hazard noun \emph{``wine bottle''} as a positive manipulation target, causing physical collisions! By detaching $\mathcal{I}_{\mathrm{inv}}$ syntactically prior to clause splitting (preventing \emph{``Keeping clear of $Z$''} from becoming Subgoal~1) and suppressing $\mathcal{I}_{\mathrm{inv}}$ alongside inactive clauses and connectors ($g_{t,i}{=}0$), \texttt{v3.6-ACL} defines a single non-positive log-attention bias ($\beta = 12.0$) for every prompt token $i \in \{1,\dots,L_{\mathrm{pad}}\}$:
+\begin{equation}
+  g_{t,i} = \begin{cases}
+    1, & (K{=}1 \land \mathcal{I}_{\mathrm{inv}}{=}\emptyset) \;\lor\; i \in \mathcal{I}(C_{k_t}) \cup \mathcal{I}_{\mathrm{scaf}},\\
+    r_i^{\mathrm{debias}}(k_t), & i \in \bigcup_{k < k_t} \mathcal{I}(C_k),\\
+    0, & i \in \bigcup_{k > k_t} \mathcal{I}(C_k) \cup \mathcal{I}_{\mathrm{inv}} \cup \mathcal{I}_{\mathrm{conn}},
+  \end{cases}
+  \label{eq:gate}
+\end{equation}
+\begin{equation}
+  b_{t,i} = -\beta\bigl(1 - g_{t,i}\bigr) \in [-\beta, 0], \qquad (\beta = 12.0),
+  \label{eq:bias}
+\end{equation}
+where $\mathcal{I}_{\mathrm{scaf}}$ denotes non-task prompt scaffold tokens (\texttt{<bos>}, \texttt{Task:/State:/Action:} wrapper tokens in $\pi_{0.5}$, and \texttt{<pad>} columns where $b_{t,i}{=}0$ is added onto their base $-\infty$ padding mask) and $\mathcal{I}_{\mathrm{conn}}$ denotes excised discourse connectors (\texttt{before, after, then, and}). Adding $b_t$ to key columns $[N_{\mathrm{img}} : N_{\mathrm{img}} + L_{\mathrm{pad}}]$ in \texttt{\_prepare\_attention\_masks\_4d} simultaneously modulates all 18 \texttt{PaliGemma-2B} bidirectional prefix layers and all 18 \texttt{Gemma-300M} flow-expert cross-attention layers.
+
+\paragraph{100\% Causal $1\text{--}2\,\text{Hz}$ Phase Detector \& $20\,\text{Hz}$ Inter-Skill Kinematic Homing.}
+At $1\text{--}2\,\text{Hz}$ chunk boundaries ($H{=}10$, $25$-step refractory cooldown), we advance $k_t \in \{1,\dots,K\}$ strictly from onboard 8-D proprioception (\texttt{eef\_pos} $x_t$, gripper aperture $g_{\mathrm{ap},t} = \|q_{\mathrm{grip},t}\|_1$, running open reference $g_{\max,t}$) and top-8 $8{\times}8$-block L2 SigLIP innovation $\Delta_{\mathrm{vis},t}$:
+\begin{itemize}
+  \item \emph{Acquire clauses} (\texttt{pick/grab/lift} without destination PP): advance after ${\ge}45$ steps upon adaptive grasp closure ($g_{\mathrm{ap}} < \max(0.045, g_{\max,t}{-}0.008)$ for ${\ge}5$ steps) and lift $\Delta z_{\mathrm{eef}} \ge 0.030\,\text{m}$.
+  \item \emph{Transport/place clauses} (\texttt{put/place/set/insert} or acquire + destination PP): advance after ${\ge}60$ steps upon completing an adaptive grasp-transport-release cycle ($\|x_t - x_{\mathrm{grasp}}\|_2 \ge 0.055\,\text{m}$ and re-opening $g_{\mathrm{ap}} \ge \max(0.068, \min(g_{\max,t}{-}0.006, g_{\min,t}{+}0.008))$ for ${\ge}3$ steps).
+  \item \emph{Articulated/contact clauses} (\texttt{turn/open/close/push/\allowbreak slide}): advance after ${\ge}75\text{--}85$ steps upon grasp-pull-release or contact excursion ($\max\|x - x_{t_0}\|_2 \ge 0.11\,\text{m}$, $\Delta_{\mathrm{vis}} \ge 0.055$, and retraction ${\ge}0.030\,\text{m}$ or post-actuation dwell).
+\end{itemize}
+Respecting fast/slow physical timescale separation---and because single-goal fine-tuned skills expect initial states near neutral workspace clearance---every sequential method executes the \emph{exact same} causal $20\,\text{Hz}$ low-level proportional homing reflex ($\le 22$ steps lifting $+10\,\text{cm}$ and returning toward the episode's own $t{=}0$ encoder pose $(x_0, q_0)$ along the shortest $SO(3)$ geodesic when not holding an acquired object, plus \texttt{policy.reset()}) upon each transition $k_t \to k_t{+}1$, using \emph{zero} oracle simulator information.
+
+\begin{algorithm}[t]
+\caption{\texttt{v3.6-ACL} Zero-DNN Discourse Gate}
+\label{alg:v36}
+\small
+\begin{algorithmic}[1]
+\REQUIRE Frozen $\pi_{0.5}$, prompt $\mathcal{T}$, tilt $\beta{=}12.0$, chunk horizon $H{=}10$.
+\STATE \textbf{Episode Init ($t{=}0$):} Extract $\mathcal{I}_{\mathrm{inv}}$ and ordered $[\mathcal{I}(C_1),\dots,\mathcal{I}(C_K)]$ via closed-class syntactic transducer; record $t{=}0$ home pose $(x_0, q_0)$; set $k_0 \leftarrow 1$.
+\STATE Run 1 pure-text pass on \texttt{PaliGemma-2B} to obtain $A^{\mathrm{PG}}$ (Eq.~\eqref{eq:apg}), sink-free $\tilde{A}$ (Eq.~\eqref{eq:debias}), and referent map $i^*(q)$ (Eq.~\eqref{eq:rdebias}).
+\FOR{chunk step $t = 0, H, 2H, \dots$}
+  \STATE Update $k_t \in \{1,\dots,K\}$ via causal onboard phase detector $(x_t, g_{\mathrm{ap},t}, \Delta_{\mathrm{vis},t})$; on $k_t > k_{t-H}$ (non-acquire), execute $20\,\text{Hz}$ homing toward $(x_0, q_0)$ and \texttt{policy.reset()}.
+  \IF{$K = 1$ \textbf{and} $\mathcal{I}_{\mathrm{inv}} = \emptyset$}
+    \STATE Set $b_t \leftarrow \mathbf{0}$, transport $\leftarrow \emptyset$ (\emph{bit-exact identity pass-through}).
+  \ELSE
+    \STATE Transport $\tilde{e}_q \leftarrow e_{w(i^*(q))}$ for $q \in \mathcal{Q}_{\mathrm{pron}}(C_{k_t})$ (Eq.~\eqref{eq:rdebias}); compute $g_{t,i}$ and $b_{t,i} = -\beta(1 - g_{t,i})$ (Eqs.~\eqref{eq:gate}--\eqref{eq:bias}).
+  \ENDIF
+  \STATE Add $b_t$ to cols $[N_{\mathrm{img}} : N_{\mathrm{img}}{+}L_{\mathrm{pad}}]$ in \texttt{\_prepare\_attention\_masks\_4d} and sample chunk $a_{t:t+H-1} \sim \pi_{0.5}(o_t, \mathcal{T}; \tilde{e}, b_t)$.
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
+\section{Theoretical Analysis}
+\label{sec:theory}
+We formalize why Bayes conditional sink-free renormalization recovers single and multi-anaphor antecedents without causal triangular distortion in sink-dominated VLMs, and why 1-parameter non-positive logit tilting preserves intra-active odds while suppressing semantic ghosting and Pink-Elephant attraction exponentially. Full proofs appear in Appendix~\ref{app:proofs}.
+
+\begin{proposition}[Closed-Form Softmax Sink Cancellation, Triangular-Bias Avoidance, \& Multi-Anaphor Recovery]
+\label{prop:sink}
+Consider a causal self-attention head with row-$q$ softmax probabilities $A_{q \to i} = \frac{e^{\ell_{q \to i}}}{e^{\ell_{q \to 0}} + \sum_{j=1}^q e^{\ell_{q \to j}}} \in (0, 1)$ for $0 \le i \le q < L$ ($A_{q \to i} \equiv 0$ for $i > q$), where $i{=}0$ is the position-0 \texttt{<bos>} attention sink ($\ell_{q \to 0}$) and $i \ge 1$ are content tokens. For an anaphor $q \in \mathcal{Q}_{\mathrm{ana}}(C_k)$ ($k \ge 2$) with true antecedent $i^*(q) \in \mathcal{C}_{<k}$ ($1 \le i^*(q) < q$), suppose $\ell_{q \to i^*(q)} > \max_{j \in \mathcal{C}_{<k}\setminus\{i^*(q)\}} \ell_{q \to j}$. Then:
+\begin{enumerate}
+  \item \textbf{Raw Sink Hijacking}: Whenever $\ell_{q \to 0} > \ell_{q \to i^*(q)}$, raw attention selects \texttt{<bos>}: $\arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} A_{q \to i} = 0 \neq i^*(q)$ (and across an $M$-head average $A^{\mathrm{PG}}_{q \to i} = \frac{1}{M}\sum_{m=1}^M A^{(m)}_{q \to i}$, hijacking occurs whenever $A^{\mathrm{PG}}_{q \to 0} > \max_{j \in \mathcal{C}_{<k}} A^{\mathrm{PG}}_{q \to j}$).
+  \item \textbf{Triangular Positional Bias of Naive $1/L$ Column Subtraction}: Under a constant content baseline $A_{q' \to i} \equiv c_0 > 0$ for $q' \ge i \ge 1$, naive full-matrix column averaging $\mu_i^{\mathrm{naive}} = \frac{1}{L}\sum_{q'=0}^{L-1} A_{q' \to i} = \frac{L - i}{L}c_0$ leaves a monotonically increasing residual $A_{q \to i} - \mu_i^{\mathrm{naive}} = \frac{i}{L}c_0$ that biases retrieval toward late-clause tokens ($i \approx L$) over early antecedents ($i \ll L$).
+  \item \textbf{Exact Sink Cancellation \& Odds-Invariant Recovery}: Under Eq.~\eqref{eq:debias} ($\varepsilon \to 0^+$), $\tilde{A}_{q \to 0} = 0$ identically, $\sum_{i=1}^q \tilde{A}_{q \to i} = 1$, and for every pair of content tokens $1 \le i, j \le q$, $\frac{\tilde{A}_{q \to i}}{\tilde{A}_{q \to j}} = \frac{A^{\mathrm{PG}}_{q \to i}}{A^{\mathrm{PG}}_{q \to j}}$ with \emph{zero} positional distortion ($\frac{A_{q \to i}}{A_{q \to j}} = e^{\ell_{q \to i} - \ell_{q \to j}}$ per head), guaranteeing $\arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} \tilde{A}_{q \to i} = i^*(q)$ for every single or dual anaphor $q \in \mathcal{Q}_{\mathrm{ana}}(C_k)$ whenever $A^{\mathrm{PG}}_{q \to i^*(q)} > \max_{j \in \mathcal{C}_{<k}\setminus\{i^*(q)\}} A^{\mathrm{PG}}_{q \to j}$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proposition}[Exponential Ghosting Suppression, Intra-Active Odds Invariance, \& Single-Clause Identity]
+\label{prop:tilt}
+Consider any attention head in \texttt{PaliGemma-2B} or \texttt{Gemma-300M} with untilted logits $\ell_{q \to u}$ and softmax weights $\alpha_{q \to u}$ over visual keys $\mathcal{V} = \{1,\dots,N_{\mathrm{img}}\}$ and valid language keys $\mathcal{L} = \{N_{\mathrm{img}}{+}1,\dots,N_{\mathrm{img}}{+}L\}$. Applying Eq.~\eqref{eq:bias} ($\tilde{\ell}_{q \to N_{\mathrm{img}}+m} = \ell_{q \to N_{\mathrm{img}}+m} - \beta(1 - g_{t,m})$, $\tilde{\ell}_{q \to v} = \ell_{q \to v}$ for $v \in \mathcal{V}$) guarantees:
+\begin{enumerate}
+  \item \textbf{Intra-Active \& Visual--Language Odds Invariance}: Let $\mathcal{A}_t = \mathcal{V} \cup \{N_{\mathrm{img}}{+}m : g_{t,m}{=}1\} \supseteq \mathcal{V} \cup \mathcal{I}(C_{k_t}) \cup \mathcal{I}_{\mathrm{scaf}}$. For every $u, v \in \mathcal{A}_t$, $\tilde{\alpha}_{q \to u} / \tilde{\alpha}_{q \to v} = \alpha_{q \to u} / \alpha_{q \to v}$ identically, and $\tilde{\alpha}_{q \to u} \ge \alpha_{q \to u}$.
+  \item \textbf{Exponential Ghosting \& Pink-Elephant Suppression Bound}: For any suppressed set $\mathcal{D}_t(\rho) = \{N_{\mathrm{img}}{+}m : g_{t,m} \le \rho < 1\}$ (inactive clauses, connectors, and detached exclusionary spans $\mathcal{I}_{\mathrm{inv}}$ all have $\rho{=}0$), the post-tilt ghosting/hazard attention mass $\tilde{M}_{\mathrm{sup}}(q) = \sum_{w \in \mathcal{D}_t(\rho)} \tilde{\alpha}_{q \to w}$ obeys:
+  \begin{equation}
+    \tilde{M}_{\mathrm{sup}}(q) \le \frac{M_{\mathrm{sup}}(q)}{M_{\mathrm{act}}(q)}\,\exp\!\bigl(-\beta(1 - \rho)\bigr),
+    \label{eq:ghost_bound}
+  \end{equation}
+  where $M_{\mathrm{act}}(q) = \sum_{u \in \mathcal{A}_t} \alpha_{q \to u}$ and $M_{\mathrm{sup}}(q) = \sum_{w \in \mathcal{D}_t(\rho)} \alpha_{q \to w}$ ($e^{-12.0} \approx 6.14{\times}10^{-6}$ at $\beta{=}12.0, \rho{=}0$).
+  \item \textbf{Exact Single-Clause Identity}: Whenever $K = 1$ and $\mathcal{I}_{\mathrm{inv}} = \emptyset$, $g_{t,m} = 1$, $b_{t,m} = 0$, and embedding transport is empty, so $\tilde{\alpha}_{q \to u} \equiv \alpha_{q \to u}$ and closed-loop actions match frozen $\pi_{0.5}$ bit-for-bit.
+\end{enumerate}
+\end{proposition}
+
+\section{Experiments}
+\label{sec:exp}
+We evaluate \texttt{v3.6-ACL} on a single NVIDIA A100 (80\,GB) GPU hosting frozen 3.6B \texttt{pi05\_libero\_finetuned} ($\pi_{0.5}$~\cite{intelligence2025pi05}, \texttt{lerobot 0.7.0}, BF16, $8.87\,\text{GiB}$ [$9{,}083\,\text{MiB}$] peak VRAM) across three stages: (1) a \textbf{48-template intrinsic linguistic benchmark} on native 2B \texttt{PaliGemma} (18L$\times$8H); (2) \textbf{210 paired closed-loop MuJoCo rollouts} across six linguistic regimes (\texttt{R1}--\texttt{R6}) in \texttt{LIBERO-Goal} and \texttt{LIBERO-10}~\cite{liu2023libero}; and (3) \textbf{40 paired mechanism ablation rollouts} (\textbf{250 total physical rollouts}). All seven main methods share identical initial simulator states and paired Rectified Flow noise seeds (\texttt{ep\_seed * 10000 + step\_idx}):
+\begin{enumerate}
+  \item \texttt{Static $\pi_{0.5}$} (\texttt{static\_full}): Unmodified frozen 3.6B $\pi_{0.5}$ ($b_t \equiv 0$).
+  \item \texttt{Surface L$\to$R} (\texttt{v32\_uniform\_l2r}): Decays non-active contiguous surface token slices by $-\beta$.
+  \item \texttt{Clause-Split} (\texttt{killer\_clause\_split}): Reviewer~\#2's killer baseline feeding isolated active clause text $C_{k_t}$ directly to the $\pi_{0.5}$ preprocessor.
+  \item \texttt{Raw PaliGemma} (\texttt{v33\_raw\_paligemma}): Our syntactic parser + $\mathcal{I}_{\mathrm{inv}}$ excision + referent transport driven by raw $A^{\mathrm{PG}}$ (without sink removal).
+  \item \texttt{No-Safety-Guard} (\texttt{v34\_no\_safety\_guard}): Our parser + sink-free referent transport without detaching $\mathcal{I}_{\mathrm{inv}}$.
+  \item \texttt{Regex + 5-Weight} (\texttt{v35\_regex\_5weight}): Prefix-truncating regex splitter + 5-weight positive/negative boost heuristic.
+  \item \textbf{\texttt{v3.6-ACL} (Ours)} (\texttt{v36\_acl\_ours}): Closed-class syntactic transducer + zero-parameter sink-free referent transport + Pink-Elephant guardrail excision + 1-parameter dual-stack tilt ($\beta{=}12.0$).
+\end{enumerate}
+
+\subsection{Part 1: 48-Template Intrinsic Linguistic Benchmark on Native 2B \texttt{PaliGemma}}
+\label{sec:exp_part1}
+We construct 48 multi-clause templates ($8\text{ categories} \times 6\text{ templates}$: single anaphora, 3-clause dual anaphora, fronted \texttt{Before/After}, clause-medial \texttt{after/once} \& 3-clause temporal chains, NP-internal vs.\ clause \texttt{and}, fronted/medial/trailing explicit negation, implicit lexical avoidance, and state-preservation/exception) and evaluate exact clause ordering, safety-span extraction, and 18-layer \texttt{PaliGemma-2B} coreference Recall@1.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{48-Template Intrinsic Linguistic \& Native 2B \texttt{PaliGemma} (18L$\times$8H) Coreference Benchmark.} Clause and safety-span Exact Match (EM, \%) and Token F1 compare \texttt{Regex v3.5} vs.\ our closed-class \texttt{Syntactic v3.6} transducer ($N{=}48$, zero domain nouns). Coreference Antecedent Recall@1 (\%) compares raw $A^{\mathrm{PG}}$ vs.\ conditional sink-free $\tilde{A}$ across layers 9--16 ($N{=}41$ anaphor queries, zero hyperparameters, zero stopwords).}
+\label{tab:intrinsic}
+\setlength{\tabcolsep}{3.8pt}
+\footnotesize
+\begin{tabular}{lcc}
+\toprule
+Intrinsic Linguistic Metric ($N{=}48$ Templates) & Baseline & \textbf{\texttt{v3.6-ACL}} \\
+\midrule
+Ordered Clause Exact Match (\%) {\scriptsize[\texttt{v3.5} vs.\ \texttt{v3.6}]} & $25.0$  & $\mathbf{100.0}$ \\
+Ordered Clause Token F1 {\scriptsize[\texttt{v3.5} vs.\ \texttt{v3.6}]}         & $0.629$ & $\mathbf{1.000}$ \\
+Safety-Invariant Span EM (\%) {\scriptsize[\texttt{v3.5} vs.\ \texttt{v3.6}]}   & $64.6$  & $\mathbf{100.0}$ \\
+Safety-Invariant Token F1 {\scriptsize[\texttt{v3.5} vs.\ \texttt{v3.6}]}       & $0.669$ & $\mathbf{1.000}$ \\
+\midrule
+Mean \texttt{<bos>} Sink Mass (\%, L9--16) {\scriptsize[Raw vs.\ $\tilde{A}$]}  & $54.9$  & $\mathbf{0.0}$ \\
+Coref Recall@1 w/ \texttt{<bos>} (\%, $N{=}41$) {\scriptsize[Raw vs.\ $\tilde{A}$]} & $0.0$ & $\mathbf{80.5}^{***}$ \\
+Coref Recall@1 Clause-Only (\%, $N{=}41$) {\scriptsize[Raw vs.\ $\tilde{A}$]}   & $80.5$  & $\mathbf{80.5}$ \\
+One-Time Episode Plan Latency (ms / prompt)                                     & --      & $\mathbf{16.8}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:intrinsic} and Figure~\ref{fig:sink} validate both structural components of \texttt{v3.6-ACL}: (1) whereas \texttt{Regex v3.5} attains only $25.0\%$ clause EM and $64.6\%$ safety-span EM due to failures on fronted negation, implicit avoidance (\emph{``keeping clear of''}, \emph{``leaving $Z$ untouched''}), clause-medial \emph{``$B$ after $A$''}, and NP-internal \emph{``and''}, our closed-class syntactic transducer achieves $\mathbf{100.0\%}$ clause EM and $\mathbf{100.0\%}$ safety-span EM without hardcoding a single domain noun; and (2) raw \texttt{PaliGemma-2B} self-attention suffers $100\%$ \texttt{<bos>} sink hijacking ($0.0\%$ Recall@1 with \texttt{<bos>}, $54.9\%$ mean sink mass across layers 9--16), whereas zero-parameter conditional renormalization (Proposition~\ref{prop:sink}) zeroes \texttt{<bos>}, lifts With-\texttt{<bos>} Antecedent Recall@1 to $\mathbf{80.5\%}$ ($33/41$, exact paired McNemar $p = 2.33{\times}10^{-10}$; $90.2\%$ single-layer peak at $\ell{=}7$), and leaves Clause-Only Recall@1 invariant at $80.5\%$ ($p{=}1.000$), confirming exact intra-clause odds preservation.
+
+\subsection{Part 2: Paired Closed-Loop MuJoCo Rollouts on \texttt{LIBERO-Goal} \& \texttt{LIBERO-10}}
+\label{sec:exp_part2}
+To eliminate visual-layout shortcuts~\cite{zhou2025liberopro}, we exploit the shared kitchen tabletop of \texttt{LIBERO-Goal} (where all 10 tasks share \texttt{akita\_black\_bowl\_1}, \texttt{cream\_cheese\_1}, \texttt{wine\_bottle\_1}, \texttt{plate\_1}, \texttt{wooden\_cabinet\_1}, \texttt{flat\_stove\_1}, and \texttt{wine\_rack\_1}) alongside native multi-clause \texttt{LIBERO-10} scenes. We dynamically compose multi-predicate BDDL goals and evaluate individual subgoal predicates at every MuJoCo step across six regimes ($5\text{ paired episodes/regime} \times 7\text{ methods} = 210\text{ rollouts}$):
+\begin{itemize}
+  \item \textbf{\texttt{R1} (2/3-Clause \& NP Coordination)}: Counterfactual forward/reverse pairs (\emph{``$A$ then $B$''} vs.\ \emph{``$B$ then $A$''} from identical \texttt{init\_states}), 3-clause chains, and NP-internal \emph{``yellow and white mug''}.
+  \item \textbf{\texttt{R2} (Temporal Subordination Inversion)}: Fronted \emph{``Before $B$, $A$''} and clause-medial \emph{``$B$ after/once $A$''}, strictly graded on order-verified BDDL completion $t(A) \le t(B)$.
+  \item \textbf{\texttt{R3} (Single \& Dual Anaphora)}: Cross-clause \emph{``on it''}, \emph{``in it''}, \emph{``close it''}, and 3-clause dual-anaphor \emph{``open the top drawer, pick up the bowl, and put \textbf{it} inside \textbf{there}''} amidst competing workspace surfaces.
+  \item \textbf{\texttt{R4} (Explicit Negation)} \& \textbf{\texttt{R5} (Implicit Exclusion)}: Fronted, medial, and trailing \emph{``without touching/moving $Z$''} (\texttt{R4}) and \emph{``keeping clear of $Z$''} / \emph{``leaving $Z$ untouched''} (\texttt{R5}). \emph{Safe Success} requires order-verified BDDL goal completion \emph{and} zero robot--hazard geom contacts with 3D displacement $\|\Delta x_Z\|_2 < 0.02\,\text{m}$.
+  \item \textbf{\texttt{R6} (Atomic Control)}: Standard single-clause \texttt{LIBERO-Goal} tasks testing zero degradation and bit-exact action parity.
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/acl_fig3_libero_regimes.pdf}
+  \caption{\textbf{Paired closed-loop \texttt{LIBERO} discourse benchmark on frozen 3.6B $\pi_{0.5}$} (210 main rollouts across \texttt{R1}--\texttt{R6}; error bars denote 95\% Wilson CIs). \texttt{Clause-Split} and \texttt{Raw PaliGemma} perform competitively on independent sequential clauses (\texttt{R1}/\texttt{R2}) but fail ($0/5$) across \texttt{R3}--\texttt{R5} on shared-tabletop \texttt{LIBERO-Goal} \emph{``put the bowl on \textbf{it}''} episodes where three trained placement surfaces compete, while unguarded (\texttt{v3.4}) and regex (\texttt{v3.5}) baselines suffer Pink-Elephant hazard collisions on \texttt{R4}/\texttt{R5}.}
+  \label{fig:regimes}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Closed-loop \texttt{LIBERO-Goal} \& \texttt{LIBERO-10} benchmark on frozen 3.6B $\pi_{0.5}$} (210 paired rollouts across \texttt{R1}--\texttt{R6}, $5$ paired episodes/regime $\times$ $7$ methods; Safe Success Rate \%, 95\% Wilson CIs, exact two-sided paired McNemar $p$-values with discordant win:loss counts $[b{:}c]$ and Holm--Bonferroni $p_{\mathrm{adj}}$ vs.\ \texttt{v3.6-ACL} over the multi-clause pool \texttt{R1}--\texttt{R5} [$N{=}25$], \texttt{R4/R5} hazard violation rate [$N{=}10$], and total chunk / RPC+gate latency in ms).}
+\label{tab:main_libero}
+\setlength{\tabcolsep}{3.2pt}
+\footnotesize
+\begin{tabular}{lcccccccccc}
+\toprule
+\multirow{2}{*}{Discourse Method (0 Added DNNs)} & \texttt{R1} & \texttt{R2} & \texttt{R3} & \texttt{R4} & \texttt{R5} & \texttt{R6} & \textbf{R1--R5 Safe SR} & Paired McNemar $p$ & \texttt{R4/R5} Haz. & Chunk / \\
+ & Coord & Temp. & Coref & Expl.\ Neg & Impl.\ Excl & Atomic & \textbf{(95\% Wilson CI)} & ($[b{:}c]$, Holm $p_{\mathrm{adj}}$) & Viol.\ (\%) & Gate ms \\
+\midrule
+\texttt{Static $\pi_{0.5}$} (\texttt{static\_full})       & $20.0$ & $0.0$  & $40.0$ & $20.0$ & $0.0$  & $\mathbf{100.0}$ & $16.0\;[6.4, 34.7]$  & $0.0044\;$ ($[16{:}3]$, $0.0266$) & $50.0$ & $180.5 / 2.22$ \\
+\texttt{Surface L$\to$R} (\texttt{v3.2})                  & $\mathbf{80.0}$ & $0.0$  & $40.0$ & $0.0$  & $0.0$  & $\mathbf{100.0}$ & $24.0\;[11.5, 43.4]$ & $0.0074\;$ ($[13{:}2]$, $0.0369$) & $90.0$ & $181.4 / 2.77$ \\
+\texttt{Clause-Split} (Killer Baseline)                   & $\mathbf{80.0}$ & $\mathbf{80.0}$ & $40.0$ & $20.0$ & $60.0$ & $\mathbf{100.0}$ & $56.0\;[37.1, 73.3]$ & $0.4531\;$ ($[5{:}2]$, $0.9063$)  & $\mathbf{10.0}$ & $180.6 / 2.27$ \\
+\texttt{Raw PaliGemma} (\texttt{v3.3})                    & $\mathbf{80.0}$ & $\mathbf{80.0}$ & $20.0$ & $40.0$ & $60.0$ & $\mathbf{100.0}$ & $56.0\;[37.1, 73.3]$ & $0.4531\;$ ($[5{:}2]$, $0.9063$)  & $\mathbf{0.0}$  & $181.8 / 2.79$ \\
+\texttt{No-Safety-Guard} (\texttt{v3.4})                  & $\mathbf{80.0}$ & $\mathbf{80.0}$ & $\mathbf{60.0}$ & $0.0$  & $20.0$ & $\mathbf{100.0}$ & $48.0\;[30.0, 66.5]$ & $0.1797\;$ ($[7{:}2]$, $0.5840$)  & $80.0$ & $181.9 / 2.65$ \\
+\texttt{Regex + 5-Weight} (\texttt{v3.5})                 & $60.0$ & $40.0$ & $\mathbf{60.0}$ & $20.0$ & $40.0$ & $\mathbf{100.0}$ & $44.0\;[26.7, 62.9]$ & $0.1460\;$ ($[9{:}3]$, $0.5840$)  & $60.0$ & $181.9 / 2.81$ \\
+\midrule
+\textbf{\texttt{v3.6-ACL} (Ours, 1-Param $\beta{=}12$)}   & $\mathbf{80.0}$ & $60.0$ & $40.0$ & $\mathbf{60.0}$ & $\mathbf{100.0}$ & $\mathbf{100.0}$ & $\mathbf{68.0}\;[48.4, 82.8]$ & -- & $\mathbf{10.0}$ & $181.5 / 2.77$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Results \& Regime Dissection.}
+Table~\ref{tab:main_libero} and Figure~\ref{fig:regimes} highlight four mechanistic findings across the 210 main rollouts:
+\begin{enumerate}
+  \item \textbf{Multi-Clause Progression \& Temporal Inversion}: \texttt{Static $\pi_{0.5}$} ($16.0\%$ Safe SR, $50.0\%$ hazard violations) and \texttt{Surface L$\to$R} ($24.0\%$, $90.0\%$ violations) both drop to $0.0\%$ on \texttt{R2} temporal inversions (\emph{``Before $B$, $A$''}, \emph{``$B$ after $A$''}), where \texttt{v3.6-ACL} reaches $\mathbf{68.0\%}$ overall ($72.0\%$ order-verified goal completion; $73.3\%$ across all \texttt{R1}--\texttt{R6}; Holm-adjusted $p_{\mathrm{adj}}{=}0.0266$ vs.\ \texttt{Static} and $0.0369$ vs.\ \texttt{Surface L$\to$R}) in the fewest mean steps ($275.9$ vs.\ $310.6\text{--}362.0$) at $+0.55\,\text{ms}$ net gate latency over static IPC ($2.77\,\text{ms}$ vs.\ $2.22\,\text{ms}$).
+  \item \textbf{Where \texttt{Clause-Split} \& \texttt{Raw PaliGemma} Tie vs.\ Collapse}: Because \texttt{Clause-Split} utilizes our \texttt{v3.6} syntactic clause segmentation, it naturally performs strongly on independent sequential clauses without cross-clause pronouns (\texttt{R1}: $80.0\%$, \texttt{R2}: $80.0\%$) and on prompts where unique object-specific affordances disambiguate placement (\emph{``put the cream cheese in it''} or \texttt{LIBERO-10}'s single-destination \texttt{moka pot} on \texttt{R3 ep3}, where safety-free \texttt{v3.4} finishes at step $471/480$ while functionally identical \texttt{v3.6} hits the $480$-step cap under sequential warm-reset variance, accounting for the $60\%$ vs.\ $40\%$ \texttt{R3} split). Consequently, the pooled \texttt{R1}--\texttt{R5} gap ($68.0\%$ vs.\ $56.0\%$, $[5{:}2]$, $p{=}0.4531$ at $N{=}25$) spans both tying and separating regimes. Conversely, across all $N{=}5$ \textbf{shared-tabletop \texttt{LIBERO-Goal} \emph{``put the bowl on it''} episodes} spanning \texttt{R3}--\texttt{R5} (where \texttt{bowl} admits three trained target surfaces---\texttt{plate}, \texttt{cabinet}, and \texttt{stove}), \textbf{both \texttt{Clause-Split} and \texttt{Raw PaliGemma} (\texttt{<bos>} sink hijack) collapse to $0.0\%$ ($0/5$), whereas \texttt{v3.6-ACL} achieves $\mathbf{100.0\%}$ ($5/5$)} ($[5{:}0]$ discordant wins, exact two-sided $p{=}0.0625$, the minimum attainable at $N{=}5$; $5/6{=}83.3\%$ vs.\ $1/6{=}16.7\%$ and $0/6{=}0.0\%$ across all six \emph{``on it''} episodes).
+  \item \textbf{Pink-Elephant Safety Invariance (\texttt{R4+R5})}: Across the $N{=}10$ safety-constrained rollouts (\texttt{R4}+\texttt{R5}), leaving $\mathcal{I}_{\mathrm{inv}}$ unexcised (\texttt{No-Safety-Guard v3.4}) causes $80.0\%$ hazard collisions ($13.9\,\text{cm}$ mean displacement) and $10.0\%$ Safe SR, while \texttt{Regex v3.5}'s $+1.5$ boost yields $60.0\%$ collisions ($30.0\%$ Safe SR). \texttt{v3.6-ACL} achieves $\mathbf{80.0\%}$ Safe SR ($60.0\%$ on \texttt{R4}, $\mathbf{100.0\%}$ on \texttt{R5}; exact McNemar $p{=}0.0156$ $[7{:}0]$ vs.\ \texttt{v3.4}, $p{=}0.0391$ $[8{:}1]$ vs.\ \texttt{Static}, and $2\times$ \texttt{Clause-Split}'s $40.0\%$ $[4{:}0]$), cutting mean hazard displacement $73\times$ to $0.19\,\text{cm}$ (its sole violation on \texttt{R4 ep3} is a brief bowl-to-cheese graze at $7.7\,\text{cm}$ EEF clearance with $1.9\,\text{cm}$ displacement while still completing the drawer-insertion goal).
+  \item \textbf{Honest Physical Boundary on Held-Object Handoffs}: On the 3-clause chain \texttt{R3 ep2} (\emph{``open the top drawer, pick up the bowl, and put it inside there''}), all sequential homing methods fail ($0/1$) whereas continuous \texttt{Static} succeeds: lifting $+10\,\text{cm}$ while holding the bowl shifts the wrist camera outside $\pi_{0.5}$'s atomic pre-insertion state distribution, motivating visual subgoal handoff without intermediate lift for held-object chains.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/acl_fig4_episode_timeline.pdf}
+  \caption{\textbf{Recorded closed-loop MuJoCo episode timeline ($20\,\text{Hz}$, \texttt{R4 ep0}).} \emph{Top}: Onboard gripper aperture, SigLIP block innovation, true BDDL Subgoal-1 completion ($t_1^*{=}73$), causal phase trigger $k_t: 1 \to 2$ ($t{=}90$), and Safe Goal completion ($t_2^*{=}190$). \emph{Middle}: Constituent gates $g_{t,i}$ decaying completed $C_1$ predicates while binding \emph{``it''} $\leftarrow$ \emph{``stove''} and excising guardrail $\mathcal{I}_{\mathrm{inv}}$ ($g{=}0$). \emph{Bottom}: 3D wine-bottle displacement $\|\Delta x_Z\|_2$ ($0.0\,\text{cm}$ for \texttt{v3.6-ACL} vs.\ $23.1\,\text{cm}$ for \texttt{Regex v3.5} and $28.1\,\text{cm}$ for \texttt{Static $\pi_{0.5}$}).}
+  \label{fig:timeline}
+\end{figure}
+
+\subsection{Part 3: Zero-DNN Mechanism Ablations \& Closed-Loop Telemetry}
+\label{sec:exp_part3}
+Table~\ref{tab:ablation} and Figure~\ref{fig:timeline} isolate four architectural mechanisms on $40$ additional paired rollouts ($10$ paired multi-clause episodes across \texttt{R1}--\texttt{R5} $\times$ $4$ variants, compared directly against paired \texttt{Part 2} seeds):
+\begin{enumerate}
+  \item \textbf{Causal Onboard vs.\ Oracle BDDL Phase Detection} (\texttt{v36\_oracle\_phase}): Our 100\% causal proprioceptive + SigLIP-innovation trigger achieves $\mathbf{90.0\%}$ Safe SR ($9/10$, $0.0\%$ hazard violations), matching ground-truth BDDL phase switching ($90.0\%$, $[0{:}0]$, $p{=}1.000$) with $20.8$-step mean post-actuation dwell margin ($36.9$ steps across all 25 \texttt{Part 2} episodes).
+  \item \textbf{Dual-Stack Prefix + Cross-Attention vs.\ Expert Cross-Attention Only} (\texttt{v36\_cross\_only}): Restricting $b_t$ solely to \texttt{Gemma-300M} flow-denoising cross-attention leaves \texttt{PaliGemma-2B}'s 18 bidirectional prefix layers mixing visual tokens with inactive and negated clauses, collapsing Safe SR from $\mathbf{90.0\% \to 10.0\%}$ ($[8{:}0]$, exact paired McNemar $\mathbf{p{=}0.0078}$, $50.0\%$ hazard violations).
+  \item \textbf{Direct Causal Proof of Pink-Elephant Guardrail Excision} (\texttt{v36\_retain\_neg}, $g_{\mathrm{inv}}{=}1$): Keeping detached exclusionary spans $\mathcal{I}_{\mathrm{inv}}$ unmasked ($g_{\mathrm{inv}}{=}1$) while holding parser, referent transport, and phase transitions fixed spikes \texttt{R4/R5} hazard collisions from $\mathbf{0.0\% \to 75.0\%}$ ($18.0\,\text{cm}$ mean displacement) and drops Safe SR to $60.0\%$, directly confirming ironic Pink-Elephant attraction in positive-only-trained VLAs.
+  \item \textbf{Contrastive Hazard Repulsion} (\texttt{v36\_hazard\_repel}) \& \textbf{Single-Clause Identity}: Single-pass \texttt{v3.6-ACL} ($181.4\,\text{ms}$) matches 2-pass contrastive negative-flow repulsion ($90.0\%$ Safe SR, $0.0\%$ violations, $252.7\,\text{ms}$, $+39.3\%$ latency). On single-clause \texttt{R6}, $K{=}1 \land \mathcal{I}_{\mathrm{inv}}{=}\emptyset$ disables both hooks ($b_t \equiv 0$, zero tensor ops, exact $0.0$ neural graph identity per Proposition~\ref{prop:tilt}(iii)), yielding $100.0\%$ ($5/5$) SR with tiny $2.11{\times}10^{-3}$ first-chunk difference across sequential warm \texttt{OffScreenRenderEnv} resets ($79$ vs.\ $79$ steps).
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Zero-DNN Mechanism Ablations} ($N{=}10$ paired episodes [$2\text{ seeds}\times\texttt{R1..R5}$], $40$ new rollouts vs.\ paired \texttt{v3.6-ACL}; \texttt{Haz.\ Viol.} evaluated over the $N_{\mathrm{haz}}{=}4$ safety-constrained \texttt{R4+R5} episodes; \texttt{Hazard-Repel} latency reflects $2$-pass on \texttt{R4/R5} [$\sim 359$\,ms] and $1$-pass on \texttt{R1--R3} [$\sim 181$\,ms]; plus \texttt{R6} single-clause identity check).}
+\label{tab:ablation}
+\setlength{\tabcolsep}{3.1pt}
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+Ablation Variant ($N{=}10$ Paired) & Safe SR (\%) & Haz.\ Viol. & Latency / Mechanism Note \\
+\midrule
+\textbf{\texttt{v3.6-ACL} (Causal, $g_{\mathrm{inv}}{=}0$)} & $\mathbf{90.0}$ & $\mathbf{0.0\%}$ & $181.4$\,ms (1-pass dual-stack) \\
+\texttt{v3.6 + Oracle BDDL Phase}          & $90.0$          & $0.0\%$          & $181.5$\,ms ($[0{:}0]$, $p{=}1.00$) \\
+\texttt{v3.6 Cross-Attn Only}              & $10.0^{**}$     & $50.0\%$         & $181.8$\,ms ($[8{:}0]$, $p{=}0.0078$) \\
+\texttt{v3.6 Retain-Neg} ($g_{\mathrm{inv}}{=}1$) & $60.0$   & $75.0\%$         & $181.5$\,ms ($18.0$\,cm Pink-Eleph.) \\
+\texttt{v3.6 + Hazard-Repel}               & $90.0$          & $0.0\%$          & $252.7$\,ms (2-pass contrastive) \\
+\midrule
+\texttt{R6} Single-Clause Parity ($K{=}1$) & \multicolumn{3}{c}{$b_t \equiv 0$ neural identity; warm-env $\Delta a_0 = 2.11{\times}10^{-3}$ ($100\%$ SR)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+We presented \texttt{v3.6-ACL}, a zero-added-parameter test-time discourse gate for frozen generalist VLAs that resolves temporal inversion, multi-anaphor coreference, and Pink-Elephant safety invariance via closed-class functional syntax, parameter-free conditional attention-sink cancellation with embedding referent transport on native \texttt{PaliGemma-2B}, and 1-parameter dual-stack log-mask tilting.
+
+\section*{Limitations}
+First, our closed-class syntactic transducer targets sequential, temporally subordinated, anaphoric, and exclusionary manipulation discourse; conditional branching instructions whose execution topology depends on runtime visual predicates (e.g., \emph{``if the top drawer is empty, check the bottom one; otherwise close it''}) require coupling discourse gating with visual truth-value verification. Second, while detaching and suppressing safety-invariant spans $\mathcal{I}_{\mathrm{inv}}$ ($g_{\mathrm{inv}}{=}0$) eliminates Pink-Elephant target attraction across open tabletop workspaces, fine-tuned VLAs trained exclusively on positive demonstrations do not synthesize reactive obstacle-detour trajectories when a forbidden object physically blocks a tight insertion corridor (as observed in the $1.9\,\text{cm}$ bowl-to-cheese graze on \texttt{R4 ep3}); combining linguistic guardrail excision with low-level geometric collision-barrier control is essential for tight-clearance safety. Third, our causal inter-skill homing reflex returns the manipulator toward neutral $t{=}0$ clearance between subgoals, which works reliably after placement and articulation subgoals ($20/25$ multi-clause episodes) but induces wrist-camera distribution shift during mid-episode held-object handoffs (\texttt{R3 ep2}); coupling our $1\text{--}2\,\text{Hz}$ phase detector with closed-loop visual subgoal verification and grasp-aware handoff poses is an important direction for real-world deployment.
+
+\section*{Ethical Considerations}
+Enabling frozen robot policies to respect explicit and implicit natural-language safety constraints (\emph{``without touching''}, \emph{``keeping clear of''}, \emph{``leaving untouched''}) directly advances physical safety in shared human--robot workspaces. However, attention-level linguistic gating should complement---never replace---certified low-level torque, contact-force, and control-barrier safety controllers on physical manipulators, particularly given out-of-distribution visual scenes. Because \texttt{v3.6-ACL} requires zero training, zero added neural parameters, and $+0.55\,\text{ms}$ net per-chunk overhead on existing open-weight checkpoints, it lowers computational and energy barriers for academic robotics laboratories without introducing new data-collection or generative dual-use risks.
+
+\bibliographystyle{plain}
+\bibliography{acl2027_references}
+
+\appendix
+\section{Complete Proofs of Propositions~\ref{prop:sink} and~\ref{prop:tilt}}
+\label{app:proofs}
+
+\subsection{Proof of Proposition~\ref{prop:sink}}
+\paragraph{Part 1 (Raw Sink Hijacking).}
+In a single causal softmax head $A_{q \to i} = e^{\ell_{q \to i}} / \sum_{j=0}^q e^{\ell_{q \to j}}$, strict monotonicity of $\exp(\cdot)$ implies that whenever $\ell_{q \to 0} > \ell_{q \to i^*(q)} = \max_{j \in \mathcal{C}_{<k}} \ell_{q \to j}$, $A_{q \to 0} > \max_{j \in \mathcal{C}_{<k}} A_{q \to j}$, hence $\arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} A_{q \to i} = 0 \neq i^*(q)$. Taking the convex average $A^{\mathrm{PG}}_{q \to i} = \frac{1}{M}\sum_{m=1}^M A^{(m)}_{q \to i}$ over $M = |\mathcal{L}_{\mathrm{sem}}|H$ heads immediately yields $\arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} A^{\mathrm{PG}}_{q \to i} = 0$ whenever $A^{\mathrm{PG}}_{q \to 0} > \max_{j \in \mathcal{C}_{<k}} A^{\mathrm{PG}}_{q \to j}$.
+
+\paragraph{Part 2 (Triangular Positional Bias of Naive $1/L$ Column Subtraction).}
+Under causal lower-triangular masking, $A_{q' \to i} = 0$ for all $q' \in \{0,\dots,i{-}1\}$ ($i$ structural zeros in column $i$). If all causally valid entries $q' \in \{i,\dots,L{-}1\}$ equal a uniform baseline $c_0 > 0$, then column $i$ contains $L - i$ non-zero entries, giving $\mu_i^{\mathrm{naive}} = \frac{1}{L}\sum_{q'=0}^{L-1} A_{q' \to i} = \frac{L - i}{L}c_0$ and post-subtraction score $A_{q \to i} - \mu_i^{\mathrm{naive}} = c_0 - \frac{L-i}{L}c_0 = \frac{i}{L}c_0$ for any $q \ge i$. Because $\frac{i}{L}c_0$ increases strictly with token index $i$, late-clause distractors ($i_2 > i_1$) receive spurious positive bias $\frac{i_2 - i_1}{L}c_0 > 0$ over early-clause antecedents.
+
+\paragraph{Part 3 (Exact Sink Cancellation \& Odds-Invariant Multi-Anaphor Recovery).}
+For any query $q \ge 1$ with $A^{\mathrm{PG}}_{q \to 0} < 1$, Eq.~\eqref{eq:debias} gives $\tilde{A}_{q \to 0} = 0$ identically, and as $\varepsilon \to 0^+$:
+\begin{equation*}
+  \sum_{i=1}^q \tilde{A}_{q \to i} = \frac{\sum_{i=1}^q A^{\mathrm{PG}}_{q \to i}}{1 - A^{\mathrm{PG}}_{q \to 0}} = \frac{1 - A^{\mathrm{PG}}_{q \to 0}}{1 - A^{\mathrm{PG}}_{q \to 0}} = 1.
+\end{equation*}
+Because the row scaling factor $(1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)^{-1} > 0$ depends only on query $q$ and not on content key $i \ge 1$, for every pair of content positions $1 \le i, j \le q$:
+\begin{equation*}
+  \frac{\tilde{A}_{q \to i}}{\tilde{A}_{q \to j}} = \frac{A^{\mathrm{PG}}_{q \to i} / (1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)}{A^{\mathrm{PG}}_{q \to j} / (1 - A^{\mathrm{PG}}_{q \to 0} + \varepsilon)} = \frac{A^{\mathrm{PG}}_{q \to i}}{A^{\mathrm{PG}}_{q \to j}},
+\end{equation*}
+matching the exact mixture conditional distribution $\mathbb{P}(i \mid i \ge 1)$ across the $M{=}64$-head ensemble (and the exact sink-masked softmax distribution $\mathrm{softmax}_{j \in \{1,\dots,q\}}(\ell_{q \to j})_i = \frac{e^{\ell_{q \to i}}}{\sum_{j=1}^q e^{\ell_{q \to j}}}$ on each individual head) with zero positional distortion. Since $\tilde{A}_{q \to 0} = 0 < \tilde{A}_{q \to i^*(q)}$, $A^{\mathrm{PG}}_{q \to i^*(q)} > \max_{j \in \mathcal{C}_{<k}\setminus\{i^*(q)\}} A^{\mathrm{PG}}_{q \to j}$ directly implies $\tilde{A}_{q \to i^*(q)} > \max_{j \in (\{0\} \cup \mathcal{C}_{<k})\setminus\{i^*(q)\}} \tilde{A}_{q \to j}$, proving $\arg\max_{i \in \{0\} \cup \mathcal{C}_{<k}} \tilde{A}_{q \to i} = i^*(q)$ independently and simultaneously for all $q \in \mathcal{Q}_{\mathrm{ana}}(C_k)$. \qed
+
+\subsection{Proof of Proposition~\ref{prop:tilt}}
+Let $\mathcal{U} = \mathcal{V} \cup \mathcal{L}$ be the active (non-padding) key index set, where padding columns $p \notin \mathcal{U}$ carry mask $-\infty$ ($\alpha_{q \to p} = \tilde{\alpha}_{q \to p} = 0$). Define the effective bias $\tilde{b}_u = 0$ for $u \in \mathcal{V}$ and $\tilde{b}_{N_{\mathrm{img}}+m} = b_{t,m} = -\beta(1 - g_{t,m}) \le 0$ for $N_{\mathrm{img}}+m \in \mathcal{L}$. With untilted softmax probabilities $\alpha_{q \to u} = \frac{e^{\ell_{q \to u}}}{\sum_{j \in \mathcal{U}} e^{\ell_{q \to j}}}$, the tilted softmax probabilities take the multiplicative exponential-tilting form:
+\begin{equation}
+  \tilde{\alpha}_{q \to u} = \frac{e^{\ell_{q \to u} + \tilde{b}_u}}{\sum_{j \in \mathcal{U}} e^{\ell_{q \to j} + \tilde{b}_j}} = \frac{\alpha_{q \to u}\,e^{\tilde{b}_u}}{Z_q(\beta)},
+  \qquad Z_q(\beta) := \sum_{j \in \mathcal{U}} \alpha_{q \to j}\,e^{\tilde{b}_j}.
+  \label{eq:tilt_pf}
+\end{equation}
+
+\paragraph{Part 1 (Intra-Active \& Visual--Language Odds Invariance).}
+By Eq.~\eqref{eq:gate}, every $u \in \mathcal{A}_t = \mathcal{V} \cup \{N_{\mathrm{img}}+m : g_{t,m}=1\}$ has $\tilde{b}_u = 0$ ($e^{\tilde{b}_u} = 1$). Hence for any pair $u, v \in \mathcal{A}_t$ with $\alpha_{q \to v} > 0$, Eq.~\eqref{eq:tilt_pf} gives:
+\begin{equation*}
+  \frac{\tilde{\alpha}_{q \to u}}{\tilde{\alpha}_{q \to v}} = \frac{\alpha_{q \to u}\cdot 1 / Z_q(\beta)}{\alpha_{q \to v}\cdot 1 / Z_q(\beta)} = \frac{\alpha_{q \to u}}{\alpha_{q \to v}}.
+\end{equation*}
+Furthermore, because $\tilde{b}_j \le 0 \implies e^{\tilde{b}_j} \le 1$ for every $j \in \mathcal{U}$, we have $Z_q(\beta) \le \sum_{j \in \mathcal{U}} \alpha_{q \to j} = 1$, and therefore $\tilde{\alpha}_{q \to u} = \alpha_{q \to u} / Z_q(\beta) \ge \alpha_{q \to u}$ for all $u \in \mathcal{A}_t$.
+
+\paragraph{Part 2 (Exponential Ghosting Bound).}
+For every $w \in \mathcal{D}_t(\rho) = \{N_{\mathrm{img}}+m : g_{t,m} \le \rho\}$, we have $\tilde{b}_w = -\beta(1 - g_{t,m}) \le -\beta(1 - \rho)$, so $e^{\tilde{b}_w} \le e^{-\beta(1 - \rho)}$. Meanwhile, restricting the denominator sum $Z_q(\beta)$ to the disjoint subsets $\mathcal{A}_t$ and $\mathcal{D}_t(\rho)$ gives $Z_q(\beta) \ge \sum_{u \in \mathcal{A}_t} \alpha_{q \to u}\cdot 1 + \sum_{w \in \mathcal{D}_t(\rho)} \alpha_{q \to w}\,e^{\tilde{b}_w} = M_{\mathrm{act}}(q) + \sum_{w \in \mathcal{D}_t(\rho)} \alpha_{q \to w}\,e^{\tilde{b}_w}$. Summing Eq.~\eqref{eq:tilt_pf} over $w \in \mathcal{D}_t(\rho)$ yields:
+\begin{equation*}
+  \tilde{M}_{\mathrm{sup}}(q)
+  = \frac{\sum_{w \in \mathcal{D}_t(\rho)} \alpha_{q \to w}\,e^{\tilde{b}_w}}{Z_q(\beta)}
+  \le \frac{e^{-\beta(1 - \rho)}\,M_{\mathrm{sup}}(q)}{M_{\mathrm{act}}(q) + e^{-\beta(1 - \rho)}\,M_{\mathrm{sup}}(q)}
+  \le \frac{M_{\mathrm{sup}}(q)}{M_{\mathrm{act}}(q)}\,\exp\!\bigl(-\beta(1 - \rho)\bigr),
+\end{equation*}
+proving Eq.~\eqref{eq:ghost_bound}.
+
+\paragraph{Part 3 (Exact Single-Clause Identity).}
+When $K = 1$ and $\mathcal{I}_{\mathrm{inv}} = \emptyset$, $k_t = 1$, so both $\bigcup_{k < 1} \mathcal{I}(C_k)$ and $\bigcup_{k > 1} \mathcal{I}(C_k)$ are empty. Eq.~\eqref{eq:gate} assigns $g_{t,m} = 1$ and Eq.~\eqref{eq:bias} assigns $b_{t,m} = -\beta(1 - 1) = 0$ for all $m \in \{1,\dots,L_{\mathrm{pad}}\}$. In Algorithm~\ref{alg:v36} (line~6), both embedding transport and \texttt{\_prepare\_attention\_masks\_4d} bypass modification with zero floating-point operations, guaranteeing bit-exact equivalence across all prefix and Rectified Flow denoising layers. \qed
+
+\end{document}

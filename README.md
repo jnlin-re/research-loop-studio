@@ -1,7 +1,7 @@
 ﻿# Research Loop Studio — 闭环自主研究与故障定位可视化系统
 
 > 🌐 **在线交互看板 (GitHub Pages 免后端预览)**：[**https://jnlin-re.github.io/research-loop-studio/**](https://jnlin-re.github.io/research-loop-studio/)  
-> 📦 **完整代码仓库**：[**https://github.com/jnlin-re/research-loop-studio**](https://github.com/jnlin-re/research-loop-studio)（含 Node.js 实时多智能体闭环引擎、`SP-NW-Mem` A100 实验桥接、ICML 2027 论文手稿与矢量图表）
+> 📦 **完整代码仓库**：[**https://github.com/jnlin-re/research-loop-studio**](https://github.com/jnlin-re/research-loop-studio)（含 Node.js 实时多智能体闭环引擎、冻结 `3.6B π0.5 / 5.00B Wan2.2` 单卡 A100 实验桥接、**ICML 2027 (`SP-NW-Kin v4.8`)** 与 **ACL 2027 (`v3.6-ACL`)** 双顶会 LaTeX 论文手稿及全部出版级矢量图表）
 
 一个零外部依赖、开箱即用的**闭环自主研究系统 (Closed-Loop Autonomous Research System)**，融合了主流开源闭环科研智能体架构思想：
 

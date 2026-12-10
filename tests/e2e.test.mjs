@@ -332,7 +332,7 @@ async function runTests() {
     const skillSpec = await (await fetch(`${baseUrl}/api/taste/skill`)).json();
     assert.equal(skillSpec.installed, true, 'research-taste-critic SKILL.md must be installed and readable');
     assert.equal(skillSpec.axes.length, 6, 'Taste rubric must expose 6 calibrated axes');
-    assert.equal(skillSpec.canons.length, 4, 'Taste skill must expose 4 foundational canons');
+    assert.equal(skillSpec.canons.length, 5, 'Taste skill must expose 5 foundational canons including Embodied Three Rulers');
 
     const ideasRes = await (await fetch(`${baseUrl}/api/ideas`)).json();
     assert.ok(ideasRes.currentIdeas.length >= 4, 'Should expose >=4 current active ideas');

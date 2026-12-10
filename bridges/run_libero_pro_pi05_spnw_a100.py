@@ -80,8 +80,12 @@ ALL_METHODS = (
     "fifo16_tight",
     "worldmem_tight",
     "worldmem_soft",
+    "worldmem_kin",
     "spnw_v45",
+    "spnw_se3_abstain",
+    "spnw_kin_no_abstain",
     "spnw_v47_kin",
+    "spnw_v48_kin",
     "spnw_global_flush",
 )
 
@@ -314,6 +318,7 @@ class PI05SPNWClient:
         pose7: np.ndarray,
         oracle_occ_mask: Optional[np.ndarray] = None,
         phase_tag: str = "scan",
+        grip_aperture: float = 0.0774,
     ) -> Dict[str, Any]:
         return self._rpc(
             {
@@ -323,6 +328,7 @@ class PI05SPNWClient:
                 "pose7": pose7,
                 "oracle_occ_mask": oracle_occ_mask,
                 "phase_tag": phase_tag,
+                "grip_aperture": float(grip_aperture),
             }
         )
 
@@ -1018,13 +1024,15 @@ def run_pre_exec_protocol(
             delta = np.clip((tgt_pos - eef) * 5.5, -0.85, 0.85)
             obs, _, _, _ = env.step([float(delta[0]), float(delta[1]), float(delta[2]), 0.0, 0.0, 0.0, -1.0])
             if record and method != "no_mem":
-                img_a, img_w, _, pose7 = extract_pi05_obs(obs)
+                img_a, img_w, st8, pose7 = extract_pi05_obs(obs)
+                grip_ap = float(np.abs(st8[6:8]).sum()) if len(st8) >= 8 else 0.0774
                 client.observe_only(
                     img_agent_u8=img_a,
                     img_wrist_u8=img_w,
                     pose7=pose7,
                     oracle_occ_mask=np.zeros((2, 64), dtype=bool),
                     phase_tag=phase_tag,
+                    grip_aperture=grip_ap,
                 )
                 recorded += 1
         return recorded
@@ -1481,7 +1489,12 @@ def summarize_episodes(eps: List[Dict[str, Any]]) -> Dict[str, Any]:
         "mean_flushes_post": round(float(np.mean([e["stats"].get("flushes_post_shift", 0) for e in eps])), 2) if eps else 0.0,
         "mean_flushes_exec": round(float(np.mean([e["stats"].get("flushes_exec", 0) for e in eps])), 2) if eps else 0.0,
         "mean_substitutions": round(float(np.mean([e["stats"].get("substitutions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_approach_substitutions": round(float(np.mean([e["stats"].get("approach_substitutions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_transport_substitutions": round(float(np.mean([e["stats"].get("transport_substitutions", 0) for e in eps])), 2) if eps else 0.0,
         "mean_phase_abstentions": round(float(np.mean([e["stats"].get("phase_abstentions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_contact_abstentions": round(float(np.mean([e["stats"].get("contact_abstentions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_phase_mismatch_abstentions": round(float(np.mean([e["stats"].get("phase_mismatch_abstentions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_success_steps": round(float(np.mean([e["steps"] for e in eps if e["success"]])), 1) if any(e["success"] for e in eps) else None,
         "autogate_fpr": fpr,
         "autogate_precision": prec,
         "autogate_recall": rec,
@@ -1547,7 +1560,11 @@ def compute_aggregates(results: Dict[str, Any]) -> Dict[str, Any]:
                 out[regime][mkey] = summ
 
             # Explicit (task_key, ep_seed)-paired exact McNemar p-values + Holm-Bonferroni
-            for ref_mkey in [k for k in mmap.keys() if k.startswith(("spnw_v45", "spnw_v47_kin"))]:
+            for ref_mkey in [
+                k
+                for k in mmap.keys()
+                if k.startswith(("spnw_v45", "spnw_v47_kin", "spnw_v48_kin"))
+            ]:
                 ref_gate = ref_mkey.split("@", 1)[1] if "@" in ref_mkey else "auto"
                 ref_map = {(tk, int(e["ep_seed"])): bool(e["success"]) for tk, e in mmap[ref_mkey]}
                 pvals: Dict[str, float] = {}
@@ -1682,6 +1699,7 @@ def main() -> None:
     # Load or initialize output JSON
     if args.resume and out_path.is_file():
         results = json.loads(out_path.read_text(encoding="utf-8"))
+        results["config"] = vars(args)
         print(
             f"[Resume] Loaded existing checkpoint {out_path} with {len(results.get('tasks', {}))} tasks.",
             flush=True,

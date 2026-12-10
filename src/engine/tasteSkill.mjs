@@ -76,6 +76,12 @@ export const TASTE_CANONS = [
     org: 'Sakana AI & Oxford & UBC (arXiv:2408.06292)',
     principle: '每个 Idea 必须先回答 Reviewer #2 的“5 行极简基线质询（Killer Trivial Baseline）”与“边界崩溃场景”，通过闭环负反馈迭代提纯。',
   },
+  {
+    id: 'embodied-three-rulers',
+    title: '具身智能一线实验室「三把品味标尺」· Scaling 顺风车 × 消灭人工采数 × 快慢双系统分层',
+    org: 'Embodied Foundation Lab Canon (VLM/WAM Scaling & Fast-Slow Control)',
+    principle: '① 能否零微调免费蹭上外部 VLM/视频基座指数级 Scaling 顺风车；② 能否减少昂贵人类遥操作采数/标注（零样本长程组合与自筛数据飞轮）；③ 是否严格尊重 1Hz 语义世界慢大脑与 50~500Hz 局部接触快小脑的物理时间尺度分层。',
+  },
 ];
 
 export function loadTasteSkillSpec() {

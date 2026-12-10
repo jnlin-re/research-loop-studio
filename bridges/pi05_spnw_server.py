@@ -1,9 +1,9 @@
 """
-SP-NW-Mem v4.5 + PI0.5 Inference Server (Python 3.12 + lerobot 0.7.0, CUDA GPU 0)
-=================================================================================
+SP-NW-Kin (v4.8-ICML) + PI0.5 Inference Server (Python 3.12 + lerobot 0.7.0, CUDA GPU 0)
+========================================================================================
 Runs inside `node106`'s `.venv_pi05` (Python 3.12) and serves deterministic,
-offline-loaded `PI05Policy` inference + plug-in `SPNWMemV45` visual token memory
-over a local Unix domain socket (4-byte big-endian length prefix + pickle).
+offline-loaded `PI05Policy` inference + plug-in `SPNWMemV45` (`SP-NW-Kin` on `K = SE(3) x G`)
+visual token memory over a local Unix domain socket (4-byte big-endian length prefix + pickle).
 
 Key Guarantees:
   1. Zero HuggingFace Hub network calls (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`,
@@ -59,8 +59,12 @@ VALID_METHODS = (
     "fifo16_tight",
     "worldmem_tight",
     "worldmem_soft",
+    "worldmem_kin",
     "spnw_v45",
+    "spnw_se3_abstain",
+    "spnw_kin_no_abstain",
     "spnw_v47_kin",
+    "spnw_v48_kin",
     "spnw_global_flush",
 )
 
@@ -237,10 +241,31 @@ class SPNWMemV45:
         self.tau_flat = float(hp.get("tau_flat", 6.5))
         self.rho_dense = float(hp.get("rho_dense", 0.55))
         self.flat_area_min = float(hp.get("flat_area_min", 0.25))
-        # Kinematic-phase extension (v4.7-Kinematic on SE(3) x G):
-        self.use_kinematic_phase = (method == "spnw_v47_kin")
+        # Kinematic-phase & covering-ball support flags (factorized cleanly for v4.8-ICML):
+        self.use_kinematic_phase = method in (
+            "spnw_v47_kin",
+            "spnw_v48_kin",
+            "spnw_kin_no_abstain",
+            "worldmem_kin",
+        )
+        self.use_support_gate = method in (
+            "spnw_v47_kin",
+            "spnw_v48_kin",
+            "spnw_se3_abstain",
+            "worldmem_kin",
+        )
+        self.use_freshness_weights = method in (
+            "spnw_v45",
+            "spnw_se3_abstain",
+            "spnw_kin_no_abstain",
+            "spnw_v47_kin",
+            "spnw_v48_kin",
+            "spnw_global_flush",
+        )
         self.lambda_grip = float(hp.get("lambda_grip", 4.0))
-        self.recency_eta = float(hp.get("recency_eta", 0.025))
+        default_eta = 0.025 if method == "spnw_v47_kin" else 0.0
+        self.recency_eta = float(hp.get("recency_eta", default_eta))
+        self.r_support_mult = float(hp.get("r_support_mult", 2.5))
 
         self.grid_n = 8
         self.n_blocks = self.grid_n * self.grid_n  # 64 per camera
@@ -268,7 +293,11 @@ class SPNWMemV45:
         self.d_mins: List[float] = []
         self.n_effs: List[float] = []
         self.substitutions: int = 0
+        self.approach_substitutions: int = 0
+        self.transport_substitutions: int = 0
         self.phase_abstentions: int = 0
+        self.contact_abstentions: int = 0
+        self.phase_mismatch_abstentions: int = 0
         self.total_queries: int = 0
         self.autogate_tp: int = 0
         self.autogate_fp: int = 0
@@ -307,7 +336,7 @@ class SPNWMemV45:
         m = pm.shape[0]
         # Numerically stable shifted log-kernel: -(d2 - d2_min)/(2*sigma^2) + log(w)
         lk = -(d2_eff - d2_min).view(m, 1, 1) / (2.0 * self.sigma_loc * self.sigma_loc)
-        if self.method in ("spnw_v45", "spnw_v47_kin", "spnw_global_flush"):
+        if self.use_freshness_weights:
             wm = torch.stack(self.slot_w, dim=0).clamp(min=self.w_min)  # [M, 2, 64]
             lk = lk + torch.log(wm)
             if self.use_kinematic_phase and self.recency_eta > 0.0:
@@ -387,7 +416,7 @@ class SPNWMemV45:
                 self.slot_born.pop(0)
             return
 
-        if self.method in ("worldmem_tight", "worldmem_soft"):
+        if self.method in ("worldmem_tight", "worldmem_soft", "worldmem_kin"):
             self.slot_p.append(p_t.clone())
             self.slot_g.append(float(g_t))
             self.slot_z.append(z_bf16.clone())
@@ -454,17 +483,16 @@ class SPNWMemV45:
         d_min_mat: float = 999.0,
     ) -> Tuple[np.ndarray, List[str]]:
         """
-        Unified 2-Signal Zero-DNN Geometric Auto-Gate (per camera c in {0, 1}):
-          Signal 1 (Residual-Confirmed Flat Dropout):
-            `flat_blk = (b_std < tau_flat)`. Confirmed by memory residual `e_tr > gamma_e`
-            (or full-frame flat cover >= 85% FOV) over macroscopic area >= `flat_area_min` (25%).
-            Works uniformly on dark, gray, AND bright blockers with zero dark-pixel hardcoding!
+        Unified 2-Signal Zero-DNN Geometric Auto-Gate (per camera c in {0, 1}, Eq. 7):
+          Signal 1a/1b (Full-Frame & Residual-Confirmed Partial Flat Dropout):
+            Signal 1a flags >= 85% FOV flat sensor dropouts immediately; Signal 1b confirms
+            partial dark (`b_std < tau_flat, b_mean < 30, e_tr > gamma_e`) or uniform bright/gray
+            (`b_std < 1.8, e_tr > 3*gamma_e`) blockers covering >= `flat_area_min` (25% FOV).
           Signal 2 (Sparsity-vs-Density Textured Occlusion Gate):
-            On non-flat blocks, check whether strong visual residual (`e_tr > 2.5 * gamma_e`)
-            is dense (`> rho_dense = 55%` of non-flat FOV) -> foreground textured occluder,
-            vs. sparse (`<= 55%`) -> physical object shift (allow flush + write).
-            Static third-person camera (`c=0`) needs no EEF-proximity guard; moving wrist
-            camera (`c=1`) checks `d_min_mat <= tau_p` to exclude arm-motion parallax.
+            Under mature kinematic proximity (`d_min_mat <= 2.5*tau_p` on static c=0;
+            `d_min_mat <= tau_p` on moving wrist c=1), separates dense foreground textured
+            occluders (`> rho_dense = 55%` of non-flat FOV exceeding `3.0 * gamma_e`) from
+            sparse physical object shifts (`<= 55%`, allowing flush + write).
         """
         occ_mask = np.zeros((2, self.n_blocks), dtype=bool)
         states = ["clean", "clean"]
@@ -482,14 +510,18 @@ class SPNWMemV45:
             # Never fires on smooth mid-tone tabletops (b_std ~ 3-6, b_mean ~ 140) or small dark bowls (<25%).
             dark_blk = (b_std < self.tau_flat) & (b_mean < 30.0)
             unif_blk = b_std < 1.8
+            flat_blk = dark_blk | unif_blk
 
             flat_occ = np.zeros(self.n_blocks, dtype=bool)
-            if float(dark_blk.mean()) >= self.flat_area_min:
-                flat_occ = dark_blk
-            elif float(unif_blk.mean()) >= 0.85:
-                flat_occ = unif_blk
-            elif e_np is not None and float(unif_blk.mean()) >= self.flat_area_min:
-                cand = unif_blk & (e_np[c] > 3.0 * self.gamma_e)
+            if float(flat_blk.mean()) >= 0.85:
+                # Signal 1a: Full-frame sensor dropout / flat cover (>= 85% FOV)
+                flat_occ = flat_blk
+            elif e_np is not None and float(flat_blk.mean()) >= self.flat_area_min:
+                # Signal 1b: Partial flat blocker (>= 25% FOV) confirmed by memory residual
+                # so static dark fixtures (e.g. libero_goal stove, e_tr << gamma_e) never fire FPs!
+                cand = (dark_blk & (e_np[c] > self.gamma_e)) | (
+                    unif_blk & (e_np[c] > 3.0 * self.gamma_e)
+                )
                 if float(cand.mean()) >= self.flat_area_min:
                     flat_occ = cand
 
@@ -650,9 +682,9 @@ class SPNWMemV45:
                     self.last_clean_z = z_live_bf16.clone()
                     self.last_clean_p = p_t.clone()
                 else:
-                    # Scale-invariant, p_ema-free localized surprise flush for spnw_v45 / spnw_v47_kin / spnw_global_flush
+                    # Scale-invariant, p_ema-free localized surprise flush for SP-NW family
                     if (
-                        self.method in ("spnw_v45", "spnw_v47_kin", "spnw_global_flush")
+                        self.use_freshness_weights
                         and has_mature_near
                         and e_tr is not None
                         and d2_all is not None
@@ -711,18 +743,22 @@ class SPNWMemV45:
             }
 
         # Case B: Occluded frame -> suppress memory write, substitute ONLY occluded 2x2 patch blocks!
-        # Unified Theorem-2 Kinematic Covering-Radius Support Gate (`spnw_v47_kin`):
-        # Recall is valid iff the query lies inside the local kinematic covering neighborhood
-        # `d_min_kin <= 2.5 * sigma_loc` (0.125 m on SE(3) x G); outside this ball (either
-        # unvisited deep terminal grasp pocket or unvisited post-grasp phase), abstain from
-        # injecting high-parallax / pre-grasp phantom arm views!
-        r_support = 2.5 * self.sigma_loc
-        if (not has_any_mem) or (self.use_kinematic_phase and d_min_kin > r_support):
-            if has_any_mem and self.use_kinematic_phase and d_min_kin > r_support:
+        # Unified Theorem-2 Covering-Radius Support Gate (`use_support_gate`):
+        # Recall is valid iff the query lies inside the local covering ball `d_check <= r_support`
+        # (`2.5 * sigma_loc = 0.125 m`). Outside this ball, global memory hands off cleanly to
+        # live local wrist vision + proprioception (Fast/Slow Sensorimotor Handoff, Proposition 2)!
+        r_support = self.r_support_mult * self.sigma_loc
+        d_check = d_min_kin if self.use_kinematic_phase else d_min_all
+        if (not has_any_mem) or (self.use_support_gate and d_check > r_support):
+            if has_any_mem and self.use_support_gate and d_check > r_support:
                 self.phase_abstentions += 1
+                if d_min_all > r_support:
+                    self.contact_abstentions += 1
+                else:
+                    self.phase_mismatch_abstentions += 1
             return emb_agent, emb_wrist, {
                 "substituted": False,
-                "phase_abstained": bool(has_any_mem and self.use_kinematic_phase),
+                "phase_abstained": bool(has_any_mem and self.use_support_gate),
                 "occ_frac": float(occ_mask.mean()),
                 "states": states,
                 "n_flushed": 0,
@@ -743,6 +779,10 @@ class SPNWMemV45:
         z_out = blocks_to_tokens(z_out_blocks, g).to(device=orig_device, dtype=orig_dtype)
 
         self.substitutions += 1
+        if float(grip_aperture) > 0.045:
+            self.approach_substitutions += 1
+        else:
+            self.transport_substitutions += 1
         out_agent = z_out[0:1] if bool(occ_mask[0].any()) else emb_agent
         out_wrist = z_out[1:2] if bool(occ_mask[1].any()) else emb_wrist
 
@@ -781,7 +821,11 @@ class SPNWMemV45:
             "mem_slots_mb": round(slots_bytes / (1024.0 * 1024.0), 3),
             "total_queries": self.total_queries,
             "substitutions": self.substitutions,
+            "approach_substitutions": self.approach_substitutions,
+            "transport_substitutions": self.transport_substitutions,
             "phase_abstentions": self.phase_abstentions,
+            "contact_abstentions": self.contact_abstentions,
+            "phase_mismatch_abstentions": self.phase_mismatch_abstentions,
             "flushes_pre_shift": fl_pre,
             "flushes_post_shift": fl_post,
             "flushes_exec": fl_exec,
@@ -1070,6 +1114,7 @@ class PI05SPNWEngine:
         pose7: np.ndarray,
         oracle_occ_mask: Optional[np.ndarray] = None,
         phase_tag: str = "scan",
+        grip_aperture: float = 0.0774,
     ) -> Dict[str, Any]:
         """Fast (~8 ms) SigLIP-only observation pass: updates SP-NW-Mem without LLM/Flow."""
         t0 = time.perf_counter()
@@ -1101,7 +1146,7 @@ class PI05SPNWEngine:
             "oracle_occ_mask": oracle_occ_mask,
             "phase_tag": phase_tag,
             "update_mem": True,
-            "grip_aperture": 0.0774,
+            "grip_aperture": float(grip_aperture),
         }
         try:
             _ = self.policy.model._embed_images(images, img_masks)
@@ -1381,6 +1426,7 @@ def run_server(args: argparse.Namespace) -> None:
                                 pose7=req["pose7"],
                                 oracle_occ_mask=req.get("oracle_occ_mask"),
                                 phase_tag=req.get("phase_tag", "scan"),
+                                grip_aperture=float(req.get("grip_aperture", 0.0774)),
                             )
                         elif cmd == "act":
                             resp = engine.act(
