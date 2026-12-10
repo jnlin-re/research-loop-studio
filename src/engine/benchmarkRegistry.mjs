@@ -23,6 +23,7 @@ function readTraceJson(filename) {
  *   2. Real Measured `node106` Single-A100 `Base -> Base + Ours` Plug-in Lift & Exact Sacrifices (Trade-offs).
  */
 export function getBenchmarkDashboardData() {
+  const liberoProPi05R4 = readTraceJson('a100_libero_pro_pi05_round4b_v47_4suite.json');
   const full5bDit = readTraceJson('a100_full_5b_wan22_v42_v35.json');
   const liberoR3V44 = readTraceJson('a100_libero_closedloop_round3_v44.json');
   const liberoR2V43 = readTraceJson('a100_libero_closedloop_round2_v43.json');
@@ -116,6 +117,57 @@ export function getBenchmarkDashboardData() {
 
   // Build real measured Base vs Base+Ours Plug-in comparison items directly from node106 A100 JSON traces
   const pluginComparisons = [];
+
+  if (liberoProPi05R4?.aggregates?.overall_all_suites) {
+    const ov = liberoProPi05R4.aggregates.overall_all_suites;
+    const ps = liberoProPi05R4.aggregates.per_suite || {};
+    const stressMean = (mKey) => {
+      const regs = ['pro_occ', 'pro_dyn_occ', 'pro_dyn_revisit'];
+      let w = 0;
+      let t = 0;
+      for (const r of regs) {
+        w += ov[r]?.[mKey]?.wins || 0;
+        t += ov[r]?.[mKey]?.total || 0;
+      }
+      return t > 0 ? Number(((100 * w) / t).toFixed(1)) : 0;
+    };
+    const suiteStress = (sKey, mKey) => {
+      const regs = ['pro_occ', 'pro_dyn_occ', 'pro_dyn_revisit'];
+      let w = 0;
+      let t = 0;
+      for (const r of regs) {
+        w += ps[sKey]?.[r]?.[mKey]?.wins || 0;
+        t += ps[sKey]?.[r]?.[mKey]?.total || 0;
+      }
+      return t > 0 ? Number(((100 * w) / t).toFixed(1)) : 0;
+    };
+    const baseNoMem = stressMean('no_mem');
+    const baseWM = stressMean('worldmem_tight');
+    const baseFifo = stressMean('fifo16_tight');
+    const pureSe3 = stressMean('spnw_v45');
+    const oursKin = stressMean('spnw_v47_kin');
+
+    pluginComparisons.push({
+      id: 'official-libero-pro-pi05-v47',
+      track: 'ICML 2027 (冻结 3.6B π0.5 × 官方 4 套件 LIBERO-PRO · v4.7-Kin 总冠军)',
+      dataset: '官方 LIBERO + LIBERO-PRO 全 4 套件 (Spatial / Object / Goal / LIBERO-10 × Tasks 0..2 = 1,260 局真 BDDL 配对闭环)',
+      metricLabel: '三类动态遮挡总成功率 (% ↑ · PRO-Occ / PRO-DynOcc / PRO-DynRevisit, N=108/法)',
+      unit: '%',
+      maxScale: 100,
+      baseName: `原版冻结 3.6B π0.5 No-Memory (Clean 97.2%, Object 仅 ${suiteStress('libero_object', 'no_mem')}%)`,
+      baseValue: baseNoMem,
+      strongBaseName: `同紧核 WorldMem (${baseWM}%) / 纯 SE(3) v4.5 (${pureSe3}%) / Global-Flush (${stressMean('spnw_global_flush')}%)`,
+      strongBaseValue: baseWM,
+      fifoValue: baseFifo,
+      oursName: `π0.5 + v4.7 SP-NW-Kin 运动学覆盖球记忆 (K=16, 32 MiB, 0 DNN, PRO-Clean 100.0%)`,
+      oursValue: oursKin,
+      gainVsBase: `+${(oursKin - baseNoMem).toFixed(1)} pp (McNemar p=3.35e-7 [35:4]；长程 LIBERO-10 ${suiteStress('libero_10', 'no_mem')}%→${suiteStress('libero_10', 'spnw_v47_kin')}%, Object ${suiteStress('libero_object', 'no_mem')}%→${suiteStress('libero_object', 'spnw_v47_kin')}%)`,
+      gainVsStrong: `较同紧核无界 WorldMem +${(oursKin - baseWM).toFixed(1)} pp (p=1.22e-6)；较纯 SE(3) +${(oursKin - pureSe3).toFixed(1)} pp (PRO-DynRevisit 16.7%→66.7%, 4.0×, p=1.37e-8)`,
+      sacrifice: '每动作块 (10 步) 仅增 +1.8 ms (+1.0%, 180.4→182.2 ms)，常驻 32.0 MiB；为保证干净抬臂近零误报 (clean FPR=0.43%)，零参数门控将 Signal 2 设为 3.0γ_e=0.36，对极高频迷彩伪装遮挡物采取保守不替换策略',
+      traceFile: 'a100_libero_pro_pi05_round4b_v47_4suite.json',
+      realBackbone: '官方 lerobot/pi05_libero_finetuned (3.6B: SigLIP-So400M + PaliGemma-2B + Gemma-300M Flow Expert, 单卡峰值 9.1 GiB)',
+    });
+  }
 
   if (liberoR3V44?.aggregate_20ep) {
     const agg = liberoR3V44.aggregate_20ep;

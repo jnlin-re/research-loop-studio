@@ -60,6 +60,7 @@ VALID_METHODS = (
     "worldmem_tight",
     "worldmem_soft",
     "spnw_v45",
+    "spnw_v47_kin",
     "spnw_global_flush",
 )
 
@@ -236,16 +237,22 @@ class SPNWMemV45:
         self.tau_flat = float(hp.get("tau_flat", 6.5))
         self.rho_dense = float(hp.get("rho_dense", 0.55))
         self.flat_area_min = float(hp.get("flat_area_min", 0.25))
+        # Kinematic-phase extension (v4.7-Kinematic on SE(3) x G):
+        self.use_kinematic_phase = (method == "spnw_v47_kin")
+        self.lambda_grip = float(hp.get("lambda_grip", 4.0))
+        self.recency_eta = float(hp.get("recency_eta", 0.025))
 
         self.grid_n = 8
         self.n_blocks = self.grid_n * self.grid_n  # 64 per camera
 
         # Slot storage (exact 32.0 MiB at K=16, D=2048 BF16; ZERO duplicate descriptor bank!):
         #   slot_p:    List[[7] float32]
+        #   slot_g:    List[float] (gripper aperture |q0|+|q1| in meters)
         #   slot_z:    List[[2, 256, D] bfloat16] (native-scale tokens)
         #   slot_w:    List[[2, 64] float32]      (per-camera, per-block freshness weights)
         #   slot_born: List[int]
         self.slot_p: List[torch.Tensor] = []
+        self.slot_g: List[float] = []
         self.slot_z: List[torch.Tensor] = []
         self.slot_w: List[torch.Tensor] = []
         self.slot_born: List[int] = []
@@ -261,6 +268,7 @@ class SPNWMemV45:
         self.d_mins: List[float] = []
         self.n_effs: List[float] = []
         self.substitutions: int = 0
+        self.phase_abstentions: int = 0
         self.total_queries: int = 0
         self.autogate_tp: int = 0
         self.autogate_fp: int = 0
@@ -268,29 +276,47 @@ class SPNWMemV45:
         self.autogate_fn: int = 0
 
     def _compute_weights(
-        self, p_t: torch.Tensor
-    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], torch.Tensor, float, float]:
+        self, p_t: torch.Tensor, g_t: float = 0.0774
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], torch.Tensor, float, float, float]:
         """
         Compute retrieval weights over slots using the shifted log-domain geodesic SE(3)
-        kernel (`sigma_loc`, optional `top_k` hard-support truncation).
+        (or kinematic SE(3) x G for `spnw_v47_kin`) kernel (`sigma_loc`, Cluster-Coherent `top_k`).
         Returns:
-          a:      [K_eff, 2, 64] float32 normalized weights
-          top_idx:[K_eff, 2, 64] int64 indices (or None if full softmax)
-          d2_all: [M] float32 squared geodesic distances
-          d_min:  float minimum geodesic distance
-          n_eff:  float mean effective sample size
+          a:          [K_eff, 2, 64] float32 normalized weights
+          top_idx:    [K_eff, 2, 64] int64 indices (or None if full softmax)
+          d2_se3:     [M] float32 squared pure-SE(3) geodesic distances
+          d_min_se3:  float minimum pure-SE(3) geodesic distance
+          d_min_grip: float minimum scaled gripper-phase distance `lambda_grip * |g_m - g_t|`
+          n_eff:      float mean effective sample size
         """
         pm = torch.stack(self.slot_p, dim=0)  # [M, 7]
-        d2_all = se3_d2(pm, p_t, self.lambda_rot)  # [M]
-        d2_min = d2_all.min()
-        d_min = float(torch.sqrt(d2_min.clamp(min=0.0)).item())
+        d2_se3 = se3_d2(pm, p_t, self.lambda_rot)  # [M]
+        d_min_se3 = float(torch.sqrt(d2_se3.min().clamp(min=0.0)).item())
 
+        if self.use_kinematic_phase and len(self.slot_g) == pm.shape[0]:
+            gm = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)  # [M]
+            dg_scaled = self.lambda_grip * (gm - float(g_t)).abs()  # [M]
+            d2_eff = d2_se3 + dg_scaled * dg_scaled
+            d_min_kin = float(torch.sqrt(d2_eff.min().clamp(min=0.0)).item())
+        else:
+            gm = None
+            d2_eff = d2_se3
+            d_min_kin = d_min_se3
+
+        d2_min = d2_eff.min()
         m = pm.shape[0]
         # Numerically stable shifted log-kernel: -(d2 - d2_min)/(2*sigma^2) + log(w)
-        lk = -(d2_all - d2_min).view(m, 1, 1) / (2.0 * self.sigma_loc * self.sigma_loc)
-        if self.method in ("spnw_v45", "spnw_global_flush"):
+        lk = -(d2_eff - d2_min).view(m, 1, 1) / (2.0 * self.sigma_loc * self.sigma_loc)
+        if self.method in ("spnw_v45", "spnw_v47_kin", "spnw_global_flush"):
             wm = torch.stack(self.slot_w, dim=0).clamp(min=self.w_min)  # [M, 2, 64]
             lk = lk + torch.log(wm)
+            if self.use_kinematic_phase and self.recency_eta > 0.0:
+                ages = torch.tensor(
+                    [max(0, self.step - b) for b in self.slot_born],
+                    device=self.device,
+                    dtype=torch.float32,
+                ).view(m, 1, 1)
+                lk = lk - self.recency_eta * ages
         else:
             lk = lk.expand(m, 2, self.n_blocks)
 
@@ -298,12 +324,14 @@ class SPNWMemV45:
             k_eff = min(int(self.top_k), m)
             vals, top_idx = torch.topk(lk, k=k_eff, dim=0)  # [k_eff, 2, 64]
             if k_eff > 1:
-                # Cluster-Coherent Top-k Support: mask out any candidate slot lying outside
-                # the local 2*sigma_loc (= sigma_flush) geodesic neighborhood of the winning
-                # anchor slot m*(c, r) = top_idx[0], eliminating cross-station chimera leakage!
-                pd = se3_cdist(pm, self.lambda_rot)  # [M, M]
+                pd_se3 = se3_cdist(pm, self.lambda_rot)  # [M, M]
+                if self.use_kinematic_phase and gm is not None:
+                    dg_mat = self.lambda_grip * (gm[:, None] - gm[None, :]).abs()
+                    pd = torch.sqrt(pd_se3 * pd_se3 + dg_mat * dg_mat)
+                else:
+                    pd = pd_se3
                 anchor_idx = top_idx[0].unsqueeze(0).expand_as(top_idx)  # [k_eff, 2, 64]
-                inter_d = pd[top_idx, anchor_idx]  # [k_eff, 2, 64] (row 0 is exact 0.0)
+                inter_d = pd[top_idx, anchor_idx]  # [k_eff, 2, 64]
                 vals = torch.where(
                     inter_d <= self.sigma_flush,
                     vals,
@@ -311,11 +339,11 @@ class SPNWMemV45:
                 )
             a = torch.softmax(vals, dim=0)
             n_eff = float((1.0 / a.pow(2).sum(dim=0).clamp(min=1e-6)).mean().item())
-            return a, top_idx, d2_all, d_min, n_eff
+            return a, top_idx, d2_se3, d_min_se3, d_min_kin, n_eff
         else:
             a = torch.softmax(lk, dim=0)
             n_eff = float((1.0 / a.pow(2).sum(dim=0).clamp(min=1e-6)).mean().item())
-            return a, None, d2_all, d_min, n_eff
+            return a, None, d2_se3, d_min_se3, d_min_kin, n_eff
 
     def _retrieve_native_and_desc(
         self, a: torch.Tensor, top_idx: Optional[torch.Tensor]
@@ -342,16 +370,18 @@ class SPNWMemV45:
             desc_hat = F.normalize((a.unsqueeze(-1) * d_all).sum(dim=0), p=2, dim=-1, eps=1e-6)
         return z_hat_blocks, desc_hat, g
 
-    def _insert_slot(self, p_t: torch.Tensor, z_bf16: torch.Tensor) -> None:
+    def _insert_slot(self, p_t: torch.Tensor, z_bf16: torch.Tensor, g_t: float = 0.0774) -> None:
         nw = torch.ones((2, self.n_blocks), device=self.device, dtype=torch.float32)
 
         if self.method == "fifo16_tight":
             self.slot_p.append(p_t.clone())
+            self.slot_g.append(float(g_t))
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
             if len(self.slot_p) > self.K:
                 self.slot_p.pop(0)
+                self.slot_g.pop(0)
                 self.slot_z.pop(0)
                 self.slot_w.pop(0)
                 self.slot_born.pop(0)
@@ -359,23 +389,24 @@ class SPNWMemV45:
 
         if self.method in ("worldmem_tight", "worldmem_soft"):
             self.slot_p.append(p_t.clone())
+            self.slot_g.append(float(g_t))
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
             return
 
-        # spnw_v45 & spnw_global_flush:
-        # 1. While free slots remain (< K), only coalesce near-duplicate stationary jitter
-        #    (< 0.25 * merge_r = 1.25 cm) so distinct dynamic approach views stay unblurred;
-        #    at full budget K, merge within full merge_r (5.0 cm).
+        # spnw_v45, spnw_v47_kin & spnw_global_flush:
         if len(self.slot_p) > 0:
             pm = torch.stack(self.slot_p, dim=0)
-            dists = torch.sqrt(se3_d2(pm, p_t, self.lambda_rot).clamp(min=0.0))
+            d2_s = se3_d2(pm, p_t, self.lambda_rot)
+            if self.use_kinematic_phase and len(self.slot_g) == pm.shape[0]:
+                gm = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)
+                d2_s = d2_s + (self.lambda_grip * (gm - float(g_t))) ** 2
+            dists = torch.sqrt(d2_s.clamp(min=0.0))
             ni = int(torch.argmin(dists).item())
             eff_merge_r = (0.25 * self.merge_r) if (len(self.slot_p) < self.K) else self.merge_r
             if float(dists[ni].item()) < eff_merge_r:
                 ow = self.slot_w[ni]  # [2, 64]
-                # Simplified freshness-weighted blend: flushed patches (ow ~ w_min) overwrite ~99.95%
                 bl = (1.0 / (1.0 + ow)).unsqueeze(-1).unsqueeze(-1)  # [2, 64, 1, 1]
                 z_old_b, g = tokens_to_blocks(self.slot_z[ni].float())
                 z_new_b, _ = tokens_to_blocks(z_bf16.float())
@@ -383,25 +414,32 @@ class SPNWMemV45:
                 z_merged = blocks_to_tokens(z_merged_b, g)
                 self.slot_z[ni] = z_merged.to(torch.bfloat16)
                 self.slot_p[ni] = blend_pose7(self.slot_p[ni], p_t, alpha_new=0.30)
+                self.slot_g[ni] = 0.70 * self.slot_g[ni] + 0.30 * float(g_t)
                 self.slot_w[ni] = torch.clamp(ow * 0.3 + 0.7, max=1.0)
                 return
 
         if len(self.slot_p) < self.K:
             self.slot_p.append(p_t.clone())
+            self.slot_g.append(float(g_t))
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
             return
 
-        # 2. Full budget K: max-min SE(3) diversity eviction weighted by MIN freshness (`min_w`)
-        #    so any flushed stale slot immediately loses eviction priority against fresh slots!
         pm = torch.stack(self.slot_p, dim=0)
-        pd = se3_cdist(pm, self.lambda_rot) + torch.eye(len(self.slot_p), device=self.device) * 1e6
+        pd_s = se3_cdist(pm, self.lambda_rot)
+        if self.use_kinematic_phase and len(self.slot_g) == pm.shape[0]:
+            gm = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)
+            dg_m = self.lambda_grip * (gm[:, None] - gm[None, :]).abs()
+            pd = torch.sqrt(pd_s * pd_s + dg_m * dg_m) + torch.eye(len(self.slot_p), device=self.device) * 1e6
+        else:
+            pd = pd_s + torch.eye(len(self.slot_p), device=self.device) * 1e6
         min_sep = pd.min(dim=1).values  # [K]
         min_w = torch.stack(self.slot_w, dim=0).amin(dim=(1, 2))  # [K]
         ev_score = min_sep * ((1.0 - self.w_weight) + self.w_weight * min_w)
         ev = int(torch.argmin(ev_score).item())
         self.slot_p[ev] = p_t.clone()
+        self.slot_g[ev] = float(g_t)
         self.slot_z[ev] = z_bf16.clone()
         self.slot_w[ev] = nw
         self.slot_born[ev] = self.step
@@ -509,6 +547,7 @@ class SPNWMemV45:
         oracle_occ_mask: Optional[np.ndarray] = None,
         phase_tag: str = "exec",
         update_mem: bool = True,
+        grip_aperture: float = 0.0774,
     ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]:
         """
         Core interception hook called inside `policy.model._embed_images`.
@@ -563,7 +602,7 @@ class SPNWMemV45:
                 has_any_mature = self.step > self.mature_age
                 has_mature_near = has_any_mature and (d_min_mat <= self.tau_p)
         elif len(self.slot_p) > 0:
-            a_ret, top_idx, d2_all, d_min_all, n_eff = self._compute_weights(p_t)
+            a_ret, top_idx, d2_all, d_min_all, d_min_kin, n_eff = self._compute_weights(p_t, g_t=grip_aperture)
             z_hat_blocks_cached, desc_hat, g_cached = self._retrieve_native_and_desc(a_ret, top_idx)
             e_tr = torch.linalg.norm(desc_live - desc_hat, dim=-1)  # [2, 64] in [0, 2]
             mature_idx = [
@@ -571,10 +610,17 @@ class SPNWMemV45:
             ]
             if mature_idx:
                 has_any_mature = True
-                d_min_mat = float(torch.sqrt(d2_all[mature_idx].min().clamp(min=0.0)).item())
+                if self.use_kinematic_phase and len(self.slot_g) == len(self.slot_p):
+                    gm_t = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)
+                    d2_kin_all = d2_all + (self.lambda_grip * (gm_t - float(grip_aperture))) ** 2
+                    d_min_mat = float(torch.sqrt(d2_kin_all[mature_idx].min().clamp(min=0.0)).item())
+                else:
+                    d_min_mat = float(torch.sqrt(d2_all[mature_idx].min().clamp(min=0.0)).item())
                 has_mature_near = d_min_mat <= self.tau_p
             self.d_mins.append(d_min_all)
             self.n_effs.append(n_eff)
+        else:
+            d_min_kin = 999.0
 
         # Determine occlusion mask via oracle or Unified 2-Signal Zero-DNN Auto-Gate
         states = ["oracle", "oracle"]
@@ -604,9 +650,9 @@ class SPNWMemV45:
                     self.last_clean_z = z_live_bf16.clone()
                     self.last_clean_p = p_t.clone()
                 else:
-                    # Scale-invariant, p_ema-free localized surprise flush for spnw_v45 / spnw_global_flush
+                    # Scale-invariant, p_ema-free localized surprise flush for spnw_v45 / spnw_v47_kin / spnw_global_flush
                     if (
-                        self.method in ("spnw_v45", "spnw_global_flush")
+                        self.method in ("spnw_v45", "spnw_v47_kin", "spnw_global_flush")
                         and has_mature_near
                         and e_tr is not None
                         and d2_all is not None
@@ -636,8 +682,12 @@ class SPNWMemV45:
                                     "max_rel": round(float(rel.max().item()), 2),
                                 }
                             )
+                            d2_fl = d2_all
+                            if self.use_kinematic_phase and len(self.slot_g) == len(self.slot_p):
+                                gm_f = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)
+                                d2_fl = d2_fl + (self.lambda_grip * (gm_f - float(grip_aperture))) ** 2
                             s_fl = torch.exp(
-                                -d2_all / (2.0 * self.sigma_flush * self.sigma_flush)
+                                -d2_fl / (2.0 * self.sigma_flush * self.sigma_flush)
                             )  # [M]
                             f_float = flush_mask.float()  # [2, 64]
                             for si in range(len(self.slot_w)):
@@ -647,7 +697,7 @@ class SPNWMemV45:
                                     min=self.w_min,
                                 )
 
-                    self._insert_slot(p_t, z_live_bf16)
+                    self._insert_slot(p_t, z_live_bf16, g_t=grip_aperture)
 
             # GUARANTEED BIT-EXACT ZERO DEGRADATION ON CLEAN FRAMES!
             return emb_agent, emb_wrist, {
@@ -661,9 +711,18 @@ class SPNWMemV45:
             }
 
         # Case B: Occluded frame -> suppress memory write, substitute ONLY occluded 2x2 patch blocks!
-        if not has_any_mem:
+        # Unified Theorem-2 Kinematic Covering-Radius Support Gate (`spnw_v47_kin`):
+        # Recall is valid iff the query lies inside the local kinematic covering neighborhood
+        # `d_min_kin <= 2.5 * sigma_loc` (0.125 m on SE(3) x G); outside this ball (either
+        # unvisited deep terminal grasp pocket or unvisited post-grasp phase), abstain from
+        # injecting high-parallax / pre-grasp phantom arm views!
+        r_support = 2.5 * self.sigma_loc
+        if (not has_any_mem) or (self.use_kinematic_phase and d_min_kin > r_support):
+            if has_any_mem and self.use_kinematic_phase and d_min_kin > r_support:
+                self.phase_abstentions += 1
             return emb_agent, emb_wrist, {
                 "substituted": False,
+                "phase_abstained": bool(has_any_mem and self.use_kinematic_phase),
                 "occ_frac": float(occ_mask.mean()),
                 "states": states,
                 "n_flushed": 0,
@@ -722,6 +781,7 @@ class SPNWMemV45:
             "mem_slots_mb": round(slots_bytes / (1024.0 * 1024.0), 3),
             "total_queries": self.total_queries,
             "substitutions": self.substitutions,
+            "phase_abstentions": self.phase_abstentions,
             "flushes_pre_shift": fl_pre,
             "flushes_post_shift": fl_post,
             "flushes_exec": fl_exec,
@@ -967,6 +1027,7 @@ class PI05SPNWEngine:
             oracle_occ_mask=ctx.get("oracle_occ_mask"),
             phase_tag=ctx.get("phase_tag", "exec"),
             update_mem=ctx.get("update_mem", True),
+            grip_aperture=float(ctx.get("grip_aperture", 0.0774)),
         )
         self._last_step_info = info
         if not info.get("substituted", False):
@@ -1040,6 +1101,7 @@ class PI05SPNWEngine:
             "oracle_occ_mask": oracle_occ_mask,
             "phase_tag": phase_tag,
             "update_mem": True,
+            "grip_aperture": 0.0774,
         }
         try:
             _ = self.policy.model._embed_images(images, img_masks)
@@ -1124,6 +1186,7 @@ class PI05SPNWEngine:
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(flow_seed)
 
+        grip_ap = float(np.abs(np.asarray(state8, dtype=np.float32)[6:8]).sum()) if len(state8) >= 8 else 0.0774
         self._hook_ctx = {
             "pose7": np.asarray(pose7, dtype=np.float32),
             "img_agent_u8": img_agent_u8,
@@ -1131,6 +1194,7 @@ class PI05SPNWEngine:
             "oracle_occ_mask": oracle_occ_mask,
             "phase_tag": phase_tag,
             "update_mem": True,
+            "grip_aperture": grip_ap,
         }
         try:
             raw_chunk = self.policy.predict_action_chunk(batch)

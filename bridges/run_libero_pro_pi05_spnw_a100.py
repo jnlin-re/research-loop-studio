@@ -72,6 +72,7 @@ DEFAULT_METHODS = (
     "fifo16_tight",
     "worldmem_tight",
     "spnw_v45",
+    "spnw_v47_kin",
 )
 ALL_METHODS = (
     "no_mem",
@@ -80,6 +81,7 @@ ALL_METHODS = (
     "worldmem_tight",
     "worldmem_soft",
     "spnw_v45",
+    "spnw_v47_kin",
     "spnw_global_flush",
 )
 
@@ -1479,6 +1481,7 @@ def summarize_episodes(eps: List[Dict[str, Any]]) -> Dict[str, Any]:
         "mean_flushes_post": round(float(np.mean([e["stats"].get("flushes_post_shift", 0) for e in eps])), 2) if eps else 0.0,
         "mean_flushes_exec": round(float(np.mean([e["stats"].get("flushes_exec", 0) for e in eps])), 2) if eps else 0.0,
         "mean_substitutions": round(float(np.mean([e["stats"].get("substitutions", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_phase_abstentions": round(float(np.mean([e["stats"].get("phase_abstentions", 0) for e in eps])), 2) if eps else 0.0,
         "autogate_fpr": fpr,
         "autogate_precision": prec,
         "autogate_recall": rec,
@@ -1544,7 +1547,7 @@ def compute_aggregates(results: Dict[str, Any]) -> Dict[str, Any]:
                 out[regime][mkey] = summ
 
             # Explicit (task_key, ep_seed)-paired exact McNemar p-values + Holm-Bonferroni
-            for ref_mkey in [k for k in mmap.keys() if k.startswith("spnw_v45")]:
+            for ref_mkey in [k for k in mmap.keys() if k.startswith(("spnw_v45", "spnw_v47_kin"))]:
                 ref_gate = ref_mkey.split("@", 1)[1] if "@" in ref_mkey else "auto"
                 ref_map = {(tk, int(e["ep_seed"])): bool(e["success"]) for tk, e in mmap[ref_mkey]}
                 pvals: Dict[str, float] = {}
@@ -1665,7 +1668,7 @@ def main() -> None:
     # 1. Polite Single-A100 GPU 0 Quota Lock BEFORE spawning GPU server
     quota: Dict[str, Any] = {"skipped": True}
     if not args.skip_gpu_lock:
-        quota = acquire_gpu0_politely(owner_tag="libero-pro-pi05-spnw-v45", max_free_mem_mib=1500)
+        quota = acquire_gpu0_politely(owner_tag="research-libero-pro-pi05-spnw", max_free_mem_mib=1500)
     else:
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 

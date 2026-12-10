@@ -852,7 +852,8 @@ ROUND4_METHOD_META: Dict[str, Tuple[str, str, str]] = {
     "worldmem_tight": ("WorldMem (Tight)", COLORS["worldmem"], ""),
     "worldmem_soft": ("WorldMem (Soft)", "#E08250", "//"),
     "spnw_global_flush": ("SP-NW (Global Flush)", COLORS["purple"], "///"),
-    "spnw_v45": ("SP-NW-Mem v4.5 (Ours)", COLORS["spnw"], ""),
+    "spnw_v45": ("SP-NW (Pure SE(3))", COLORS["sky"], ""),
+    "spnw_v47_kin": ("SP-NW-Kin (Ours)", COLORS["spnw"], ""),
 }
 
 ROUND4_REGIME_LABELS: Dict[str, str] = {
@@ -861,6 +862,7 @@ ROUND4_REGIME_LABELS: Dict[str, str] = {
     "pro_occ": "LIBERO-PRO\nOcc",
     "pro_dyn_occ": "LIBERO-PRO\nDynOcc",
     "pro_dyn_revisit": "LIBERO-PRO\nDynRevisit",
+    "stress_mean": "3-Stress\nMean",
 }
 
 CANONICAL_REGIME_ORDER = ("clean", "pro_clean", "pro_occ", "pro_dyn_occ", "pro_dyn_revisit")
@@ -872,12 +874,28 @@ CANONICAL_METHOD_ORDER = (
     "worldmem_soft",
     "spnw_global_flush",
     "spnw_v45",
+    "spnw_v47_kin",
 )
 
 
-def _method_display_meta(mkey: str, fallback_idx: int) -> Tuple[str, str, str]:
+def _wilson_ci_95_pct(wins: int, total: int, z: float = 1.959963984540054) -> Tuple[float, float]:
+    if total <= 0:
+        return (0.0, 0.0)
+    p = wins / float(total)
+    denom = 1.0 + (z * z) / total
+    center = (p + (z * z) / (2.0 * total)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * total)) / total)) / denom
+    return (max(0.0, center - half) * 100.0, min(1.0, center + half) * 100.0)
+
+
+def _method_display_meta(mkey: str, fallback_idx: int, has_v47: bool = True) -> Tuple[str, str, str]:
     base, suffix = (mkey.split("@", 1) + [""])[:2]
     fallback_palette = [COLORS["sky"], COLORS["teal"], COLORS["indigo"], COLORS["olive"], COLORS["purple"]]
+    if base == "spnw_v45" and not has_v47:
+        label, color, hatch = ("SP-NW-Mem (Ours)", COLORS["spnw"], "")
+        if suffix:
+            label = f"{label} [{suffix}]"
+        return label, color, hatch
     if base in ROUND4_METHOD_META:
         label, color, hatch = ROUND4_METHOD_META[base]
         if suffix:
@@ -923,42 +941,65 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
         print(f"[Fig 4] Warning: No regimes or methods found in {round4_path}; skipping Figure 4.")
         return None
 
+    has_v47 = any(k.startswith("spnw_v47_kin") for k in method_keys)
+    hero_prefix = "spnw_v47_kin" if has_v47 else "spnw_v45"
+
+    stress_regs = [r for r in ("pro_occ", "pro_dyn_occ", "pro_dyn_revisit") if r in overall]
+    plot_regimes = list(regimes)
+    has_stress_summary = len(stress_regs) >= 2
+    if has_stress_summary:
+        plot_regimes.append("stress_mean")
+
     n_m = len(method_keys)
-    n_r = len(regimes)
+    n_r = len(plot_regimes)
     sr_mat = np.zeros((n_m, n_r), dtype=np.float64)
     err_lo = np.zeros((n_m, n_r), dtype=np.float64)
     err_hi = np.zeros((n_m, n_r), dtype=np.float64)
     totals_per_cell = set()
 
     for mi, mkey in enumerate(method_keys):
-        for ri, reg in enumerate(regimes):
-            entry = overall[reg].get(mkey)
-            if not entry:
-                continue
-            sr = float(entry["success_rate_pct"])
-            ci = entry.get("wilson_ci_95_pct", [sr, sr])
-            lo, hi = float(ci[0]), float(ci[1])
-            sr_mat[mi, ri] = sr
-            err_lo[mi, ri] = max(0.0, sr - lo)
-            err_hi[mi, ri] = max(0.0, hi - sr)
-            totals_per_cell.add(int(entry.get("total", 0)))
+        for ri, reg in enumerate(plot_regimes):
+            if reg == "stress_mean":
+                w_sum = sum(int(overall[sr].get(mkey, {}).get("wins", 0)) for sr in stress_regs)
+                t_sum = sum(int(overall[sr].get(mkey, {}).get("total", 0)) for sr in stress_regs)
+                if t_sum <= 0:
+                    continue
+                sr_val = 100.0 * w_sum / float(t_sum)
+                lo, hi = _wilson_ci_95_pct(w_sum, t_sum)
+            else:
+                entry = overall[reg].get(mkey)
+                if not entry:
+                    continue
+                sr_val = float(entry["success_rate_pct"])
+                ci = entry.get("wilson_ci_95_pct", [sr_val, sr_val])
+                lo, hi = float(ci[0]), float(ci[1])
+                totals_per_cell.add(int(entry.get("total", 0)))
+            sr_mat[mi, ri] = sr_val
+            err_lo[mi, ri] = max(0.0, sr_val - lo)
+            err_hi[mi, ri] = max(0.0, hi - sr_val)
 
-    fig, ax = plt.subplots(figsize=(7.15, 3.35), dpi=dpi)
+    fig, ax = plt.subplots(figsize=(7.25, 3.40), dpi=dpi)
     ax.grid(True, axis="y", zorder=0)
 
     group_x = np.arange(n_r, dtype=np.float64) * 1.15
-    bar_w = min(0.16, 0.82 / max(n_m, 1))
+    bar_w = min(0.155, 0.84 / max(n_m, 1))
     offsets = (np.arange(n_m) - (n_m - 1) / 2.0) * (bar_w + 0.012)
 
+    # Subtle shaded panel for 3-Stress Mean summary column
+    if has_stress_summary:
+        sx = group_x[-1]
+        ax.axvspan(sx - 0.56, sx + 0.56, color=COLORS["bg_tint"], zorder=0)
+        ax.axvline(0.5 * (group_x[-2] + group_x[-1]), color="#9AA5B1", linestyle=":", linewidth=0.9, zorder=1)
+
     # Subtle separator between clean verification regimes and occluded stress regimes
-    if "pro_clean" in regimes and "pro_occ" in regimes:
-        idx_sep = regimes.index("pro_clean")
-        if idx_sep + 1 < len(regimes):
+    if "pro_clean" in plot_regimes and "pro_occ" in plot_regimes:
+        idx_sep = plot_regimes.index("pro_clean")
+        if idx_sep + 1 < len(plot_regimes):
             ax.axvline(0.5 * (group_x[idx_sep] + group_x[idx_sep + 1]), color="#9AA5B1", linestyle="--", linewidth=0.85, zorder=1)
 
     for mi, mkey in enumerate(method_keys):
-        label, color, hatch = _method_display_meta(mkey, mi)
-        is_hero = mkey.startswith("spnw_v45")
+        label, color, hatch = _method_display_meta(mkey, mi, has_v47=has_v47)
+        is_hero = mkey.startswith(hero_prefix)
         edge_c = COLORS["spnw_dark"] if is_hero else "white"
         lw = 1.2 if is_hero else 0.55
         xs = group_x + offsets[mi]
@@ -981,42 +1022,42 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
             fmt="none",
             ecolor="#2B3036",
             elinewidth=0.85,
-            capsize=2.0,
-            capthick=0.8,
+            capsize=1.9,
+            capthick=0.75,
             zorder=5,
         )
         # Annotate exact SR on hero bars (and check McNemar significance vs best baseline)
         if is_hero:
             for ri, (bx, bv, hi_e) in enumerate(zip(xs, sr_mat[mi], err_hi[mi])):
-                reg = regimes[ri]
-                entry = overall[reg].get(mkey, {})
-                pvals = entry.get("mcnemar_exact_p_vs_baselines", {})
-                # Determine worst-case (max) p-value among baselines strictly below hero SR
+                reg = plot_regimes[ri]
                 sig_str = ""
-                if pvals and bv > 0:
-                    other_srs = {
-                        ok: float(overall[reg][ok]["success_rate_pct"])
-                        for ok in pvals.keys()
-                        if ok in overall[reg]
-                    }
-                    if other_srs:
-                        best_base_k = max(other_srs, key=lambda k: other_srs[k])
-                        if bv > other_srs[best_base_k]:
-                            p_best = float(pvals[best_base_k])
-                            if p_best < 0.001:
-                                sig_str = "***"
-                            elif p_best < 0.01:
-                                sig_str = "**"
-                            elif p_best < 0.05:
-                                sig_str = "*"
-                y_txt = min(107.0, bv + hi_e + 1.8)
+                if reg != "stress_mean":
+                    entry = overall[reg].get(mkey, {})
+                    pvals = entry.get("mcnemar_exact_p_vs_baselines", {})
+                    if pvals and bv > 0:
+                        other_srs = {
+                            ok: float(overall[reg][ok]["success_rate_pct"])
+                            for ok in pvals.keys()
+                            if ok in overall[reg]
+                        }
+                        if other_srs:
+                            best_base_k = max(other_srs, key=lambda k: other_srs[k])
+                            if bv > other_srs[best_base_k]:
+                                p_best = float(pvals[best_base_k])
+                                if p_best < 0.001:
+                                    sig_str = "***"
+                                elif p_best < 0.01:
+                                    sig_str = "**"
+                                elif p_best < 0.05:
+                                    sig_str = "*"
+                y_txt = min(107.5, bv + hi_e + 1.6)
                 ax.text(
                     bx,
                     y_txt,
                     f"{bv:.1f}%{sig_str}",
                     ha="center",
                     va="bottom",
-                    fontsize=6.5,
+                    fontsize=6.3,
                     fontweight="bold",
                     color=COLORS["spnw_dark"],
                     zorder=6,
@@ -1027,7 +1068,7 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
     suite_str = f"{n_suites}-Suite LIBERO-PRO" if n_suites > 0 else "LIBERO-PRO"
 
     ax.set_xticks(group_x)
-    ax.set_xticklabels([ROUND4_REGIME_LABELS.get(r, r) for r in regimes], fontsize=7.9)
+    ax.set_xticklabels([ROUND4_REGIME_LABELS.get(r, r) for r in plot_regimes], fontsize=7.8)
     ax.set_xlim(group_x[0] - 0.62, group_x[-1] + 0.62)
     ax.set_ylim(0, 114)
     ax.set_yticks([0, 20, 40, 60, 80, 100])

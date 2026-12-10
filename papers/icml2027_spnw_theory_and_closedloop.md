@@ -126,3 +126,28 @@ Evaluated across 10 real `LIBERO-10 + LIBERO-Spatial` wrist-camera trajectories 
     - `LIBERO-Spatial`: `Occ 70%` / `DynOcc 60%` / **`DynRevisit 60%`** (doubling Round 2's `30%`, vs all baselines `0%`!).
     - `LIBERO-Object`: **`Occ 30%`** (ONLY method above `0%`!) / **`DynOcc 80%`** (`kp = 1.67 cm`, vs `WorldMem 0%`, `FIFO-16 0%`!) / `DynRevisit 0%` (honest remaining clutter boundary).
   - **Pruned Ablation `v4.4 + Q-Gate`**: Peaked at `90.0%` on `LIBERO-Spatial Occ`, but froze noisy initial blends on `LIBERO-Object Occ` (`30% → 0%`) and `LIBERO-Spatial DynRevisit` (`60% → 40%`), scoring `46.7%` overall vs `50.0%` for simpler `v4.4-Sparse` → cleanly discarded by our Ratchet & Kaiming He subtraction razor!
+
+---
+
+## 6. Round 4 Scaling to Frozen 3.6B $\pi_{0.5}$ Across All 4 Official `LIBERO` & `LIBERO-PRO` Suites (`v4.7-Kinematic`, 1,260 Rollouts)
+
+- **Trace Archive**: `a100_libero_pro_pi05_round4b_v47_4suite.json` (12 tasks = Tasks `0..2` across `LIBERO-Spatial`, `LIBERO-Object`, `LIBERO-Goal`, and `LIBERO-10` × 5 real-physics regimes × 7 zero-DNN methods × 3 paired seeds = **1,260 real MuJoCo BDDL closed-loop rollouts** on `node106` single A100 `GPU 0`).
+- **Key Physical Discovery — Self-Induced Manipulation-Phase Ghosting & Covering-Ball Gate ($SE(3)\times\mathcal{G}$)**:
+  - Pure-$SE(3)$ memories (`WorldMem` `19.4%` and `spnw_v45` `16.7%` on `PRO-DynRevisit`) recall pre-grasp open-gripper table snapshots ($g_0 \approx 0.077\text{ m}$) when the closed gripper ($g_t \approx 0.015\text{ m}$) carries a grasped object back past `home_eef`, and recall high-parallax overhead views when descending $>12.5\text{ cm}$ into unvisited terminal grasp pockets.
+  - Lifting the metric to $d_{\mathcal{K}}^2((p_m,g_m),(p_t,g_t)) = d_{SE(3)}^2(p_m,p_t) + (\lambda_g|g_m - g_t|)^2$ ($\lambda_g=4.0$) and gating substitution strictly inside the Theorem-2 local covering ball $d_{\mathcal{K},\min} \le 2.5\sigma_{\mathrm{loc}} = 0.125\text{ m}$ (`spnw_v47_kin`, 0 neural networks, `32.0 MiB` BF16) resolves both failures cleanly.
+
+| Zero-DNN Memory Plugin | `Clean` | `PRO-Clean` | `PRO-Occ` | `PRO-DynOcc` | `PRO-DynRevisit` | **3-Stress Mean (`N=108`, 95% Wilson CI)** | Paired McNemar $p$ (`[b:c]`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `No-Memory` ($\pi_{0.5}$ baseline) | `97.2%` | `97.2%` | `47.2%` | `50.0%` | `36.1%` | `44.4% [35.4, 53.8]` | `3.35e-7 [35:4]` |
+| `Last-Clean-Hold` | `97.2%` | `100.0%` | `33.3%` | `38.9%` | `30.6%` | `34.3% [26.0, 43.6]` | `3.26e-9 [48:6]` |
+| `Sliding-FIFO-16 (Tight)` | `97.2%` | `100.0%` | `33.3%` | `47.2%` | `36.1%` | `38.9% [30.2, 48.3]` | `1.21e-7 [44:7]` |
+| `WorldMem-Unbounded (Tight)` | `97.2%` | `97.2%` | `50.0%` | `52.8%` | `19.4%` | `40.7% [31.9, 50.2]` | `1.22e-6 [44:9]` |
+| `SP-NW Global-Flush` (abl.) | `97.2%` | `100.0%` | `50.0%` | `50.0%` | `30.6%` | `43.5% [34.6, 52.9]` | `1.86e-7 [36:4]` |
+| `SP-NW Pure-SE(3)` (`v4.5` abl.) | `97.2%` | `97.2%` | `52.8%` | `44.4%` | `16.7%` | `38.0% [29.4, 47.4]` | `1.37e-8 [43:5]` |
+| **`SP-NW-Kin` (`v4.7`, Ours, $K=16$)** | **`97.2%`** | **`100.0%`** | **`83.3%`** | **`69.4%`** | **`66.7%`** | **`73.1% [64.1, 80.6]`** | **Winner (`+28.7` to `+38.8 pp`)** |
+
+- **Per-Suite 3-Stress Mean (`27` paired rollouts/suite/method)**:
+  - **`LIBERO-10` (Long-Horizon Multi-Object)**: **`85.2%`** (vs `No-Mem 40.7%`, `WorldMem 40.7%`, `Pure SE(3) 33.3%`, `FIFO-16 29.6%`).
+  - **`LIBERO-Spatial`**: **`77.8%`** (vs `No-Mem 70.4%`, `Pure SE(3) 40.7%`, `WorldMem 37.0%`).
+  - **`LIBERO-Object` (6-Object Clutter)**: **`66.7%`** (vs `No-Mem 18.5%` — **3.6×**, `WorldMem 33.3%`).
+  - **`LIBERO-Goal`**: **`63.0%`** (vs `WorldMem 51.9%`, `No-Mem 48.1%`).
