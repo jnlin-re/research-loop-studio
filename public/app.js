@@ -55,21 +55,506 @@ function statusPillClass(status) {
   return 'pill-info';
 }
 
-async function api(url, opts = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
-    ...opts,
+const STATIC_PREVIEW_MSG =
+  '当前为 GitHub Pages 在线静态预览模式；如需启动实时实验闭环，请克隆仓库运行 node server.mjs';
+let staticSnapshotPromise = null;
+let staticPagesModeActive = Boolean(
+  typeof window !== 'undefined' && (window.__STATIC_SNAPSHOT_URL__ || window.__STATIC_PAGES_MODE__),
+);
+let staticToastEl = null;
+let staticToastTimer = null;
+
+function isStaticPagesMode() {
+  return Boolean(
+    staticPagesModeActive ||
+      (typeof window !== 'undefined' && (window.__STATIC_SNAPSHOT_URL__ || window.__STATIC_PAGES_MODE__)),
+  );
+}
+
+function rehydrateStaticSnapshotInPlace(snap) {
+  const litMap = new Map((snap.literature || []).filter((p) => p?.key).map((p) => [p.key, p]));
+  const expandPapers = (arr) =>
+    Array.isArray(arr)
+      ? arr.map((item) => {
+          if (item && item.__paperKey && litMap.has(item.__paperKey)) {
+            const base = litMap.get(item.__paperKey);
+            return {
+              ...base,
+              ...(item.roleInIdea !== undefined ? { roleInIdea: item.roleInIdea } : {}),
+              ...(item.ideaNote !== undefined ? { ideaNote: item.ideaNote } : {}),
+            };
+          }
+          return item;
+        })
+      : arr;
+
+  if (snap.ideaCatalog) {
+    for (const listKey of ['timeline', 'currentIdeas', 'historicalIdeas']) {
+      if (Array.isArray(snap.ideaCatalog[listKey])) {
+        snap.ideaCatalog[listKey] = snap.ideaCatalog[listKey].map((n) => ({
+          ...n,
+          sourcePapers: expandPapers(n.sourcePapers),
+        }));
+      }
+    }
+  }
+
+  for (const bundle of Object.values(snap.runDetails || {})) {
+    if (Array.isArray(bundle.ideas?.iterationIdeas)) {
+      for (const step of bundle.ideas.iterationIdeas) {
+        step.sourcePapers = expandPapers(step.sourcePapers);
+      }
+    }
+    for (const iterObj of Object.values(bundle.iterations || {})) {
+      if (Array.isArray(iterObj.artifacts?.research?.references)) {
+        iterObj.artifacts.research.references = expandPapers(iterObj.artifacts.research.references);
+      }
+    }
+  }
+  return snap;
+}
+
+async function loadStaticSnapshot() {
+  if (!staticSnapshotPromise) {
+    const snapUrl =
+      (typeof window !== 'undefined' && window.__STATIC_SNAPSHOT_URL__) || './static-snapshot.json';
+    staticSnapshotPromise = fetch(snapUrl, { cache: 'no-cache' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Static snapshot unavailable (${res.status})`);
+        const snap = await res.json();
+        if (!snap || !snap.templates || !Array.isArray(snap.runs)) {
+          throw new Error('Invalid static snapshot schema');
+        }
+        rehydrateStaticSnapshotInPlace(snap);
+        staticPagesModeActive = true;
+        return snap;
+      })
+      .catch((err) => {
+        staticSnapshotPromise = null;
+        throw err;
+      });
+  }
+  return staticSnapshotPromise;
+}
+
+function showStaticModeToast(extraNote = '') {
+  if (typeof document === 'undefined') return;
+  if (!staticToastEl) {
+    staticToastEl = document.createElement('div');
+    staticToastEl.style.cssText =
+      'position:fixed;right:20px;bottom:20px;z-index:9999;max-width:440px;background:var(--bg-card);color:var(--text);border:1.5px solid var(--accent);border-radius:10px;padding:12px 15px;box-shadow:0 10px 28px rgba(15,23,42,0.2);font-size:12.5px;line-height:1.5;transition:opacity 0.2s ease;';
+    document.body.appendChild(staticToastEl);
+  }
+  staticToastEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+      <div>
+        <div style="font-weight:700;color:var(--accent);margin-bottom:3px;">📌 GitHub Pages 静态预览提示</div>
+        <div>${escapeHtml(STATIC_PREVIEW_MSG)}</div>
+        ${extraNote ? `<div class="muted" style="margin-top:4px;font-size:11.5px;">${escapeHtml(extraNote)}</div>` : ''}
+      </div>
+      <button type="button" style="border:none;background:transparent;color:var(--text-muted);cursor:pointer;font-size:14px;padding:0 2px;" onclick="this.closest('div').parentElement.style.display='none'">✕</button>
+    </div>`;
+  staticToastEl.style.display = 'block';
+  clearTimeout(staticToastTimer);
+  staticToastTimer = setTimeout(() => {
+    if (staticToastEl) staticToastEl.style.display = 'none';
+  }, 5500);
+}
+
+function parseBibtexClientLite(text = '') {
+  const entries = [];
+  const re = /@(\w+)\s*\{\s*([^,\s]+)\s*,/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const type = m[1].toLowerCase();
+    if (['comment', 'string', 'preamble'].includes(type)) continue;
+    let depth = 1;
+    let i = re.lastIndex;
+    for (; i < text.length && depth > 0; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') depth--;
+    }
+    const block = text.slice(re.lastIndex, i - 1);
+    const grab = (field) => {
+      const fm = new RegExp(`\\b${field}\\s*=\\s*[\\{"]([^\\}"]+)[\\}"]`, 'i').exec(block);
+      return fm ? fm[1].replace(/\s+/g, ' ').trim() : '';
+    };
+    entries.push({
+      key: m[2],
+      title: grab('title'),
+      eprint: grab('eprint') || grab('arxiv'),
+      doi: grab('doi'),
+    });
+    re.lastIndex = i;
+  }
+  return entries;
+}
+
+function filterIdeaCatalogFromSnapshot(snap, track = 'ALL') {
+  if (snap.ideasByTrack?.[track]) return snap.ideasByTrack[track];
+  const allCat = snap.ideaCatalog ||
+    snap.ideasByTrack?.ALL || {
+      summary: {},
+      currentIdeas: [],
+      historicalIdeas: [],
+      timeline: [],
+      literatureCount: 0,
+    };
+  if (!track || track === 'ALL') return allCat;
+  const filtered = (allCat.timeline || []).filter((n) => {
+    if (track === 'wam-icml') return n.track === 'wam-icml' || n.track === 'dual-root';
+    if (track === 'edge-cloud') return n.track === 'edge-cloud' || n.track === 'dual-root';
+    return n.track === track;
   });
+  const litCount = (snap.literature || []).filter((p) => p.domain === track).length;
+  return {
+    ...allCat,
+    currentIdeas: filtered.filter((n) => n.status === 'CURRENT'),
+    historicalIdeas: filtered.filter((n) => n.status !== 'CURRENT'),
+    timeline: filtered,
+    literatureCount: litCount,
+  };
+}
+
+function serveFromStaticSnapshot(url, opts = {}, snap) {
+  const parsed = new URL(url, 'http://static-pages.local');
+  const pathname = parsed.pathname;
+  const method = String(opts.method || 'GET').toUpperCase();
+  const readOptBody = () => {
+    if (!opts.body) return {};
+    try {
+      return typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
+    } catch {
+      return {};
+    }
+  };
+
+  if (method === 'GET') {
+    if (pathname === '/api/health') return snap.health || { ok: true, mode: 'github-pages-static' };
+    if (pathname === '/api/project/git') {
+      return (
+        snap.projectGit || {
+          status: { available: false, initialized: false, clean: true, changes: [] },
+          commits: [],
+        }
+      );
+    }
+    if (pathname === '/api/project/git/show') {
+      const ref = parsed.searchParams.get('ref') || '';
+      const map = snap.projectGitShow || {};
+      const direct =
+        map[ref] ||
+        Object.entries(map).find(([k]) => k.startsWith(ref) || ref.startsWith(k))?.[1];
+      return direct || { ref, stat: '(GitHub Pages 静态快照未索引该提交详情)', patch: '' };
+    }
+    if (pathname === '/api/templates') return snap.templates;
+    if (pathname === '/api/taste/skill') return snap.tasteSkill;
+    if (pathname === '/api/benchmarks') return snap.benchmarks;
+    if (pathname === '/api/agents/roster') return snap.agentsRoster;
+
+    if (pathname === '/api/ideas') {
+      const track = parsed.searchParams.get('track') || 'ALL';
+      return filterIdeaCatalogFromSnapshot(snap, track);
+    }
+
+    const ideaDetailMatch = pathname.match(/^\/api\/ideas\/([^/]+)$/);
+    if (ideaDetailMatch) {
+      const ideaId = decodeURIComponent(ideaDetailMatch[1]);
+      const allTimeline = snap.ideaCatalog?.timeline || snap.ideasByTrack?.ALL?.timeline || [];
+      const idea = allTimeline.find((n) => n.id === ideaId);
+      if (!idea) throw new Error('Idea not found');
+      return { idea };
+    }
+
+    if (pathname === '/api/literature') {
+      const domain = parsed.searchParams.get('domain') || 'ALL';
+      const venue = parsed.searchParams.get('venue') || 'ALL';
+      const orgType = parsed.searchParams.get('orgType') || 'ALL';
+      const q = (parsed.searchParams.get('search') || '').trim().toLowerCase();
+      const papers = (snap.literature || []).filter((entry) => {
+        if (domain && domain !== 'ALL' && entry.domain !== domain) return false;
+        if (venue && venue !== 'ALL') {
+          const vb = (entry.venue?.badge || '').toLowerCase();
+          const vt = (entry.venue?.trackTag || '').toLowerCase();
+          const vf = (entry.venue?.fullName || '').toLowerCase();
+          const target = venue.toLowerCase();
+          if (!vb.includes(target) && !vt.includes(target) && !vf.includes(target)) return false;
+        }
+        if (orgType && orgType !== 'ALL') {
+          const insts = entry.institutions || [];
+          if (!insts.some((ins) => ins.type === orgType)) return false;
+        }
+        if (q && !JSON.stringify(entry).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      return { count: papers.length, papers };
+    }
+
+    if (pathname === '/api/submission/deadlines') {
+      const t = Date.now();
+      const venues = (snap.deadlines?.venues || []).map((v) => ({
+        ...v,
+        milestones: (v.milestones || []).map((ms) => {
+          const [y, mo, d] = String(ms.date).split('-').map(Number);
+          const end = Date.UTC(y, mo - 1, d, 23, 59, 59) + 12 * 3600 * 1000;
+          const remainingMs = end - t;
+          const days = Math.floor(Math.abs(remainingMs) / 86400000);
+          const hours = Math.floor((Math.abs(remainingMs) % 86400000) / 3600000);
+          let urgency = 'ok';
+          if (remainingMs < 0) urgency = 'passed';
+          else if (remainingMs < 7 * 86400000) urgency = 'critical';
+          else if (remainingMs < 21 * 86400000) urgency = 'soon';
+          return {
+            ...ms,
+            endUtc: new Date(end).toISOString(),
+            remainingMs,
+            days: remainingMs < 0 ? -days : days,
+            hours,
+            urgency,
+          };
+        }),
+      }));
+      const next =
+        venues
+          .flatMap((v) => v.milestones.map((m) => ({ venue: v.name, ...m })))
+          .filter((m) => m.remainingMs >= 0)
+          .sort((a, b) => a.remainingMs - b.remainingMs)[0] || null;
+      return { now: new Date(t).toISOString(), venues, next };
+    }
+
+    if (pathname === '/api/submission/curated-bib') return snap.curatedBib || { bibtex: '' };
+
+    if (pathname === '/api/submission/disclosure') {
+      const runId = parsed.searchParams.get('runId') || '';
+      const venue = parsed.searchParams.get('venue') === 'icdcs' ? 'icdcs' : 'icml';
+      const disc = snap.runDetails?.[runId]?.disclosures?.[venue];
+      if (!disc) throw new Error(`Run not found: ${runId}`);
+      return disc;
+    }
+
+    if (pathname === '/api/runs') return { runs: snap.runs || [] };
+
+    const runMatch = pathname.match(/^\/api\/runs\/([^/]+)(?:\/(.*))?$/);
+    if (runMatch) {
+      const runId = decodeURIComponent(runMatch[1]);
+      const sub = runMatch[2] || '';
+      const bundle = snap.runDetails?.[runId];
+      if (!bundle) throw new Error(`Run not found: ${runId}`);
+      if (sub === '') return bundle.detail;
+      if (sub === 'report') return bundle.report;
+      if (sub === 'ideas') {
+        if (!bundle.ideas) throw new Error(`Run state not found: ${runId}`);
+        if (bundle.ideas.macroLineage && bundle.ideas.activeMacroIdeas) return bundle.ideas;
+        const macroCat = filterIdeaCatalogFromSnapshot(snap, bundle.ideas.macroTrack || 'ALL');
+        return {
+          ...bundle.ideas,
+          macroLineage: macroCat.timeline,
+          activeMacroIdeas: macroCat.currentIdeas,
+        };
+      }
+      if (sub === 'agents') return bundle.agents;
+      if (sub === 'faults') return bundle.faults;
+      if (sub === 'git') return bundle.git;
+      if (sub === 'git/show') {
+        const ref = parsed.searchParams.get('ref') || '';
+        const map = bundle.gitShow || {};
+        const canonical = bundle.gitShowAliases?.[ref] || ref;
+        const direct =
+          map[canonical] ||
+          Object.entries(map).find(([k]) => k.startsWith(canonical) || canonical.startsWith(k))?.[1];
+        return direct || { ref, stat: '(GitHub Pages 静态快照未索引该 Ref 详情)', patch: '' };
+      }
+      const iterMatch = sub.match(/^iterations\/(\d+)$/);
+      if (iterMatch) {
+        const iterKey = String(Number(iterMatch[1]));
+        const iterObj = bundle.iterations?.[iterKey];
+        if (!iterObj) throw new Error(`Artifacts for iteration ${iterKey} not found`);
+        return iterObj;
+      }
+      if (sub === 'logs') {
+        const LEVEL_PRIORITY = { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40, CRITICAL: 50 };
+        const level = parsed.searchParams.get('level') || null;
+        const phase = parsed.searchParams.get('phase') || null;
+        const agentId = parsed.searchParams.get('agentId') || null;
+        const iteration = parsed.searchParams.get('iteration');
+        const search = parsed.searchParams.get('search') || null;
+        const onlyFaults = parsed.searchParams.get('onlyFaults') === 'true';
+        const limit = Number(parsed.searchParams.get('limit') || 600);
+        const minPriority = level && LEVEL_PRIORITY[level.toUpperCase()] ? LEVEL_PRIORITY[level.toUpperCase()] : 0;
+        const q = search ? search.toLowerCase() : null;
+        const allEntries = bundle.logs || [];
+        let filtered = allEntries.filter((e) => {
+          if (minPriority && (LEVEL_PRIORITY[e.level] || 0) < minPriority) return false;
+          if (phase && phase !== 'ALL' && e.phase !== phase) return false;
+          if (agentId && agentId !== 'ALL' && e.agentId !== agentId) return false;
+          if (iteration !== null && iteration !== '' && iteration !== 'ALL' && Number(e.iteration) !== Number(iteration)) {
+            return false;
+          }
+          if (onlyFaults && !e.fault && e.level !== 'ERROR' && e.level !== 'CRITICAL' && e.level !== 'WARN') {
+            return false;
+          }
+          if (q) {
+            const hay = `${e.id} ${e.agentId || ''} ${e.event} ${e.message} ${e.phase} ${JSON.stringify(e.fault || '')} ${JSON.stringify(e.location || '')} ${JSON.stringify(e.data || '')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        if (limit && filtered.length > limit) {
+          filtered = filtered.slice(filtered.length - limit);
+        }
+        return { total: allEntries.length, filtered: filtered.length, entries: filtered };
+      }
+    }
+  }
+
+  // Client-side read-only simulations for interactive exploration in GitHub Pages static mode
+  if (pathname === '/api/literature/survey' && method === 'POST') {
+    const body = readOptBody();
+    const domain = body.domain || 'ALL';
+    const tokens = String(body.query || '')
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+    const pool = (snap.literature || []).filter((p) => domain === 'ALL' || p.domain === domain);
+    const matched = tokens.length
+      ? pool.filter((p) => {
+          const hay = JSON.stringify(p).toLowerCase();
+          return tokens.some((tk) => hay.includes(tk));
+        })
+      : pool;
+    showStaticModeToast('已从内置权威核验文献库为您返回离线检索结果。');
+    return {
+      onlineStatus: 'github-pages-static-curated',
+      durationMs: 2,
+      curatedCount: matched.length,
+      live: matched.slice(0, 6),
+    };
+  }
+
+  if (pathname === '/api/submission/bib/verify' && method === 'POST') {
+    const body = readOptBody();
+    const rawBib = String(body.bibtex || '');
+    if (!rawBib.trim()) throw new Error('bibtex is empty');
+    const parsedEntries = parseBibtexClientLite(rawBib);
+    const curatedPool = snap.literature || [];
+    const norm = (s = '') => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const counts = { total: parsedEntries.length, verified: 0, mismatch: 0, not_found: 0, suspicious: 0, unverified: 0 };
+    const results = parsedEntries.map((ent) => {
+      const eprintMatch = /^(\d{2})(\d{2})\.\d{4,5}/.exec(ent.eprint || '');
+      if (eprintMatch && (Number(eprintMatch[1]) > 27 || Number(eprintMatch[2]) < 1 || Number(eprintMatch[2]) > 12)) {
+        counts.suspicious += 1;
+        return { key: ent.key, title: ent.title || ent.key, status: 'suspicious', issues: [`可疑 arXiv 编号: ${ent.eprint}`] };
+      }
+      const byCurated = curatedPool.find(
+        (p) =>
+          p.key === ent.key ||
+          (ent.eprint && p.arxivId && ent.eprint.includes(p.arxivId)) ||
+          (ent.doi && p.doi && ent.doi.toLowerCase() === p.doi.toLowerCase()) ||
+          (ent.title && p.title && norm(ent.title) === norm(p.title)),
+      );
+      if (byCurated) {
+        if (ent.title && norm(ent.title) !== norm(byCurated.title)) {
+          counts.mismatch += 1;
+          return {
+            key: ent.key,
+            title: ent.title,
+            status: 'mismatch',
+            issues: [`标识符匹配到 "${byCurated.title}"，但粘贴标题不一致`],
+          };
+        }
+        counts.verified += 1;
+        return { key: ent.key, title: ent.title || byCurated.title, status: 'verified', issues: [] };
+      }
+      counts.unverified += 1;
+      return {
+        key: ent.key,
+        title: ent.title || ent.key,
+        status: 'unverified',
+        issues: ['GitHub Pages 静态模式仅离线比对内置权威文献库；外部未知条目请克隆运行 node server.mjs 联网查验'],
+      };
+    });
+    showStaticModeToast('已在浏览器端基于内置权威文献索引完成静态核验。');
+    return {
+      ok: counts.mismatch + counts.not_found + counts.suspicious === 0,
+      offline: true,
+      counts,
+      results,
+    };
+  }
+
+  const ideaReviewMatch = pathname.match(/^\/api\/ideas\/([^/]+)\/review$/);
+  if (ideaReviewMatch && method === 'POST') {
+    const ideaId = decodeURIComponent(ideaReviewMatch[1]);
+    const allTimeline = snap.ideaCatalog?.timeline || snap.ideasByTrack?.ALL?.timeline || [];
+    const idea = allTimeline.find((n) => n.id === ideaId);
+    showStaticModeToast('已加载预审校准的 Area-Chair 6 维科研品味评分。');
+    if (idea?.tasteReview) return { ideaId, review: idea.tasteReview };
+  }
+
+  if (pathname === '/api/runs' && method === 'POST') {
+    const body = readOptBody();
+    const matched = body.templateId ? (snap.runs || []).find((r) => r.templateId === body.templateId) : null;
+    if (matched) {
+      showStaticModeToast('已为您切换至该研究模板对应的预录制完整闭环实验快照。');
+      return { runId: matched.runId, state: matched };
+    }
+  }
+
+  showStaticModeToast();
+  throw new Error(STATIC_PREVIEW_MSG);
+}
+
+async function api(url, opts = {}) {
+  if (isStaticPagesMode()) {
+    const snap = await loadStaticSnapshot();
+    return serveFromStaticSnapshot(url, opts, snap);
+  }
+
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+    });
+  } catch (netErr) {
+    try {
+      const snap = await loadStaticSnapshot();
+      return serveFromStaticSnapshot(url, opts, snap);
+    } catch {
+      throw netErr;
+    }
+  }
+
   const text = await res.text();
   let data = {};
+  let isJson = false;
   if (text.trim()) {
     try {
       data = JSON.parse(text);
+      isJson = true;
     } catch {
+      if (res.status === 404 || res.status === 405) {
+        try {
+          const snap = await loadStaticSnapshot();
+          return serveFromStaticSnapshot(url, opts, snap);
+        } catch {
+          // fall through to standard non-JSON error
+        }
+      }
       throw new Error(`接口返回非 JSON 响应 (${res.status}): ${text.slice(0, 120)}`);
     }
   }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    if ((res.status === 404 || res.status === 405) && (!isJson || data.error === 'Not Found')) {
+      try {
+        const snap = await loadStaticSnapshot();
+        return serveFromStaticSnapshot(url, opts, snap);
+      } catch {
+        // fall through to live server error
+      }
+    }
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
   return data;
 }
 
@@ -222,6 +707,11 @@ async function refreshLogs() {
 
 function connectSse(runId) {
   const badge = $('sseStatus');
+  if (isStaticPagesMode()) {
+    badge.className = 'pill pill-keep';
+    badge.textContent = '● GitHub Pages 静态快照';
+    return;
+  }
   badge.className = 'pill pill-info';
   badge.textContent = '● 实时连接中...';
 

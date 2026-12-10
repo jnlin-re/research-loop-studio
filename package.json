@@ -1,11 +1,17 @@
 {
-  "name": "auto-research-loop-studio",
+  "name": "research-loop-studio",
   "version": "1.0.0",
-  "description": "Closed-loop Autonomous Research System inspired by karpathy/autoresearch, AI-Scientist, AgentLaboratory, and RD-Agent — with structured fault-locating logs and real-time visualization dashboard.",
+  "description": "Research Loop Studio — Closed-loop Multi-Agent Autonomous Research System inspired by karpathy/autoresearch, AI-Scientist, AgentLaboratory, and RD-Agent — with Area-Chair Taste Skill, Git Ratchet, structured fault-locating logs, and real-time visualization dashboard.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jnlin-re/research-loop-studio.git"
+  },
+  "homepage": "https://jnlin-re.github.io/research-loop-studio/",
   "scripts": {
     "start": "node server.mjs",
     "cli": "node cli.mjs",
+    "build:pages": "node scripts/build_github_pages.mjs",
     "test": "node tests/e2e.test.mjs"
   },
   "engines": {

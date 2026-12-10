@@ -50,12 +50,12 @@ def _probe_nvidia_smi() -> List[Dict[str, Any]]:
 
 
 def _acquire_cross_thread_gpu_flock(
-    owner_tag: str = "autoresearch-wam",
+    owner_tag: str = "research-wam",
     wait_timeout_sec: int | None = None,
 ) -> Dict[str, Any]:
     """
     Cross-thread OS mutex (`/home/linjunnuo/.gpu0_experiment.lock`) shared between:
-      - Thread A: AutoResearch Loop Studio (`~/autoresearch-wam`)
+      - Thread A: Research WAM Studio (`~/research`)
       - Thread B: Embodied Chip 4x3 Benchmark (`~/embodied-chip-bench`)
     Guarantees both threads strictly time-share the SAME single A100 (`GPU 0`),
     never exceeding the 1-GPU user quota and never corrupting each other's P99 latency runs.
@@ -114,7 +114,7 @@ def _acquire_cross_thread_gpu_flock(
 def enforce_single_a100_quota(
     max_idle_mem_mib: int = 1024,
     max_idle_util_pct: int = 10,
-    owner_tag: str = "autoresearch-wam",
+    owner_tag: str = "research-wam",
     allow_temp_second_gpu: bool = False,
     temp_second_gpu_reason: str = "",
 ) -> Dict[str, Any]:

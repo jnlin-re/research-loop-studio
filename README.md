@@ -1,6 +1,9 @@
-﻿# AutoResearch Loop Studio — 闭环自主研究与故障定位系统
+﻿# Research Loop Studio — 闭环自主研究与故障定位可视化系统
 
-一个零外部依赖、开箱即用的**闭环自主研究系统 (Closed-Loop Autonomous Research System)**，融合了 GitHub 上最受认可的开源 Auto-Research 架构思想：
+> 🌐 **在线交互看板 (GitHub Pages 免后端预览)**：[**https://jnlin-re.github.io/research-loop-studio/**](https://jnlin-re.github.io/research-loop-studio/)  
+> 📦 **完整代码仓库**：[**https://github.com/jnlin-re/research-loop-studio**](https://github.com/jnlin-re/research-loop-studio)（含 Node.js 实时多智能体闭环引擎、`SP-NW-Mem` A100 实验桥接、ICML 2027 论文手稿与矢量图表）
+
+一个零外部依赖、开箱即用的**闭环自主研究系统 (Closed-Loop Autonomous Research System)**，融合了主流开源闭环科研智能体架构思想：
 
 - **Andrej Karpathy `karpathy/autoresearch`（Karpathy Loop）**：严格隔离不可变评测脚本 (`eval.mjs`) 与单一/白名单可编辑目标文件 (`model.mjs` / `ranker.mjs`)，以 `program.md` 作为研究宪章，采用 **Ratchet（棘轮机制）** 自动保留提升并回滚退化/崩溃，持续产出 `results.tsv`。
 - **Sakana AI `AI-Scientist` & `SamuelSchmidgall/AgentLaboratory`**：完整的 7 阶段科研闭环（独立文献与代码调研 → 瓶颈诊断 → 提出假设方案 → 沙箱实验 → 客观测评 → 分析沉淀 `MEMORY.md` → 驱动下一轮继续调研）。

@@ -1,0 +1,719 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoResearch Loop Studio — 闭环自主研究与故障追踪系统</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">AR</div>
+        <div>
+          <h1>AutoResearch Loop Studio</h1>
+          <p class="brand-sub">多智能体主从协同（1 主协调官 + 6 次智能体，含🎩品味审稿官）· 单卡 A100 80GB · Git Ratchet</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="projectGitBadge" class="pill pill-muted" style="cursor:pointer" title="点击查看项目与实验 Git 仓库管理">🔀 Git: 检测中...</span>
+        <span id="sseStatus" class="pill pill-muted">● 未连接</span>
+        <button id="btnIdeaCenter" class="btn btn-idea" title="查看目前 Idea、历史演进原因及顶会/大厂/名校来源论文">💡 Idea 演进与论文库</button>
+        <button id="btnSubmission" class="btn btn-secondary" title="顶会倒计时 / 参考文献验真 / AI 披露声明">📅 投稿合规</button>
+        <button id="btnNewRun" class="btn btn-primary">+ 新建闭环研究</button>
+        <button id="btnResume" class="btn btn-secondary" disabled>▶ 运行</button>
+        <button id="btnStep" class="btn btn-secondary" disabled>⏭ 单步</button>
+        <button id="btnPause" class="btn btn-secondary" disabled>⏸ 暂停</button>
+        <button id="btnStop" class="btn btn-danger" disabled>■ 停止</button>
+        <button id="btnTheme" class="btn btn-ghost" title="切换明暗主题">◐</button>
+      </div>
+    </header>
+
+    <div class="main-layout">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-section">
+          <div class="section-header">
+            <h2>快速启动模板</h2>
+          </div>
+          <div id="templateQuickList" class="quick-templates"></div>
+        </div>
+
+        <div class="sidebar-section runs-section">
+          <div class="section-header">
+            <h2>研究任务列表</h2>
+            <button id="btnRefreshRuns" class="btn-icon" title="刷新列表">↻</button>
+          </div>
+          <div id="runsList" class="runs-list">
+            <div class="empty-hint">暂无运行记录，点击上方模板立即开始闭环研究。</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Observatory Area -->
+      <main class="workspace">
+        <!-- Empty Welcome View -->
+        <section id="welcomePane" class="welcome-card">
+          <h2>欢迎使用 AutoResearch Loop Studio</h2>
+          <p>融合 <strong>karpathy/autoresearch</strong>（单一指标 Ratchet 棘轮回滚）、<strong>AI-Scientist / AgentLaboratory</strong>（独立文献调研与闭环分析）及 <strong>RD-Agent</strong>（故障感知反馈）架构。</p>
+          <div class="welcome-grid">
+            <div class="welcome-item">
+              <span class="step-num">1-3</span>
+              <h3>独立调研 → 发现问题 → 改进方案</h3>
+              <p>扫描目标代码与 <code>program.md</code>，检索 arXiv / GitHub 文献，定位最差样本瓶颈并生成可证伪假设与补丁。</p>
+            </div>
+            <div class="welcome-item">
+              <span class="step-num">4-5</span>
+              <h3>沙箱实验 → 客观测评 → Ratchet</h3>
+              <p>严格限制仅修改白名单文件，子进程限时执行不可变评测脚本；提升则锁定新基线，退化或崩溃自动回滚。</p>
+            </div>
+            <div class="welcome-item">
+              <span class="step-num">6-7</span>
+              <h3>根因日志定位 → 记忆沉淀 → 闭环迭代</h3>
+              <p>自动分类语法错误、数值爆炸、超时、指标退化等故障并定位代码行与 Diff，沉淀 <code>MEMORY.md</code> 驱动下一轮调研。</p>
+            </div>
+          </div>
+          <div class="welcome-cta">
+            <button class="btn btn-idea" onclick="window.__openIdeaCenter()">💡 查看目前 Idea、历史演进原因 &amp; 顶会/大厂论文库</button>
+            <button class="btn btn-primary" onclick="window.__quickLaunch('icml2027-streaming-wam-inference')">🚀 运行 ICML 2027 流式 WAM 闭环实验</button>
+            <button class="btn btn-secondary" onclick="window.__quickLaunch('icdcs2027-edge-cloud-wam')">🌐 运行 ICDCS 2027 边云协同实验</button>
+          </div>
+
+          <!-- Official Top-Venue Benchmark Leaderboard & Real A100 Plug-in Before/After Chart -->
+          <div class="card" style="margin-top:16px;text-align:left;">
+            <div class="card-header">
+              <h3>📊 顶会官方数据集基准 &amp; 装上我们的模块前后对比图（含真实代价/牺牲清单）</h3>
+              <span id="benchmarkBadge" class="mono-tag">加载中...</span>
+            </div>
+            <div id="benchmarkPluginChart" style="margin-bottom:14px;"></div>
+            <div id="benchmarkOfficialTable" style="margin-bottom:12px;"></div>
+            <div id="benchmarkSacrificeBox"></div>
+          </div>
+        </section>
+
+        <!-- Global Idea Evolution & Literature Provenance Center -->
+        <section id="ideaCenterPane" class="idea-center hidden">
+          <div class="card idea-hero-card">
+            <div class="idea-hero-top">
+              <div>
+                <div class="run-meta-tags" style="margin-bottom:4px;">
+                  <span class="pill pill-keep">🎩 research-taste-critic Skill 已激活</span>
+                  <span class="mono-tag">1 × A100 80GB (node106 单卡配额) · 顶会/大厂/名校全溯源</span>
+                </div>
+                <h2 style="margin:0;font-size:18px;">💡 科研 Idea 演进脉络、品味审稿打分 &amp; 来源论文溯源中心</h2>
+                <p class="muted" style="margin:4px 0 0;font-size:12.5px;">由独立的 <strong>🎩 科研品味审稿子智能体（Area Chair）</strong> 按 Hamming / 何恺明 / Stanford 反通胀 6 维量表对历史与当前 Idea 逐项打分挑刺，并驱动零膨胀减法迭代。</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button id="btnOpenTasteSkill" class="btn btn-secondary btn-sm" title="查看 research-taste-critic 科研品味评审 Skill 四大准则与 6 维校准量表">🎩 品味 Skill 量表</button>
+                <button id="btnOpenCustomIdea" class="btn btn-primary btn-sm" title="提交你的新研究构想，立即让品味子智能体打分并迭代">+ 新建 Idea 让子Agent打分</button>
+                <button id="btnBackToDashboard" class="btn btn-secondary btn-sm hidden">← 返回当前实验监控台</button>
+              </div>
+            </div>
+
+            <div id="ideaStatsStrip" class="idea-stats-strip"></div>
+
+            <div class="idea-track-bar">
+              <span class="muted" style="font-size:12px;font-weight:600;">按研究主线筛选：</span>
+              <button class="track-filter-btn active" data-idea-track="ALL">全部演进脉络</button>
+              <button class="track-filter-btn" data-idea-track="wam-icml">🏆 ICML 2027 · 流式 WAM 算法主线</button>
+              <button class="track-filter-btn" data-idea-track="edge-cloud">🌐 IEEE ICDCS 2027 · 边云协同系统副线</button>
+              <button class="track-filter-btn" data-idea-track="ml">🧪 ML 非线性优化验证线</button>
+              <button class="track-filter-btn" data-idea-track="ir">🔎 混合检索排序验证线</button>
+            </div>
+          </div>
+
+          <!-- Active Flagship Ideas Banner -->
+          <div class="card">
+            <div class="card-header">
+              <h3>🟢 目前主攻定稿 Idea（点击任意卡片可下钻查看演进原因与来源论文）</h3>
+              <span class="muted" style="font-size:12px;">已通过多智能体沙箱与风控规则零崩溃验证</span>
+            </div>
+            <div id="currentIdeasGrid" class="current-ideas-grid"></div>
+          </div>
+
+          <!-- Master-Detail: Historical -> Current Timeline + Deep Drill-Down -->
+          <div class="idea-master-detail">
+            <div class="card idea-timeline-card">
+              <div class="card-header">
+                <h3>🧭 历史 Idea → 目前 Idea 演进时间轴</h3>
+                <span class="muted" style="font-size:11.5px;">点击节点查看详情 →</span>
+              </div>
+              <div id="ideaTimelineList" class="idea-timeline-list"></div>
+            </div>
+
+            <div class="card idea-detail-card">
+              <div id="ideaDetailBox" class="idea-detail-box">
+                <div class="empty-hint">点击左侧时间轴或上方任意 Idea 卡片，查看为什么更新 Idea、核心公式机制与顶会来源论文。</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Verified Source Papers Library & Live Online Survey -->
+          <div class="card">
+            <div class="card-header">
+              <h3>📚 Idea 来源论文与实时文献调研库（顶会 · 大厂 · 知名高校 · 顶尖实验室标识）</h3>
+              <span id="litCountBadge" class="mono-tag">0 篇</span>
+            </div>
+
+            <div class="lit-filter-bar">
+              <select id="litDomainFilter">
+                <option value="ALL">全部研究赛道</option>
+                <option value="wam-icml">ICML 2027 · 世界动作模型与测试时快权重</option>
+                <option value="edge-cloud">ICDCS 2027 · 边云切分与实时批调度系统</option>
+                <option value="ml">机器学习优化基石</option>
+                <option value="ir">信息检索排序基石</option>
+                <option value="general">闭环自主科研系统原型</option>
+              </select>
+              <select id="litVenueFilter">
+                <option value="ALL">全部顶会 / 来源</option>
+                <option value="ICML">ICML (机器学习顶会)</option>
+                <option value="ICLR">ICLR (表征学习顶会)</option>
+                <option value="NeurIPS">NeurIPS (神经信息处理顶会)</option>
+                <option value="RSS">RSS (机器人科学顶会)</option>
+                <option value="CVPR">CVPR (计算机视觉顶会)</option>
+                <option value="ASPLOS">ASPLOS (体系结构与系统顶会)</option>
+                <option value="SOSP">SOSP (操作系统顶会)</option>
+                <option value="NSDI">NSDI (网络系统顶会)</option>
+                <option value="ICRA">ICRA (机器人与自动化顶会)</option>
+                <option value="SIGIR">SIGIR / CIKM (信息检索顶会)</option>
+                <option value="报告">大厂旗舰技术报告</option>
+              </select>
+              <select id="litOrgFilter">
+                <option value="ALL">全部机构类型</option>
+                <option value="big-tech">🏢 科技大厂研究院 (NVIDIA / DeepMind / π / Meta / 阿里 / MSRA)</option>
+                <option value="university">🎓 知名高校 (Stanford / MIT / UC Berkeley / 清华 / CMU / UMich)</option>
+                <option value="lab">🔬 顶尖实验室 (GEAR / 清华 IIIS / BAIR / CSAIL / Sky Lab)</option>
+              </select>
+              <input id="litSearchInput" type="text" placeholder="搜索论文标题、顶会、Stanford、NVIDIA、清华、RLS、WAM..." />
+              <button id="btnLiveSurvey" class="btn btn-primary btn-sm" title="实时请求 arXiv 与 GitHub 接口检索最新相关文献">🌐 联网扩展调研</button>
+            </div>
+
+            <div id="liveSurveyResultBox" class="live-survey-box hidden"></div>
+            <div id="literatureGrid" class="literature-grid"></div>
+          </div>
+        </section>
+
+        <!-- Active Run Dashboard -->
+        <div id="dashboardPane" class="dashboard hidden">
+          <!-- Run Title & KPI Strip -->
+          <section class="run-header-card">
+            <div class="run-title-row">
+              <div>
+                <div class="run-meta-tags">
+                  <span id="runStatusBadge" class="pill pill-info">IDLE</span>
+                  <span id="runIdBadge" class="mono-tag"></span>
+                  <span id="runGitBadge" class="mono-tag"></span>
+                  <span id="runProviderBadge" class="mono-tag"></span>
+                </div>
+                <h2 id="runTitle">—</h2>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button id="btnExportReport" class="btn btn-secondary btn-sm" title="生成并导出完整 Markdown 研究总结报告">📄 导出研究报告</button>
+                  <button id="btnDeleteRun" class="btn btn-ghost btn-sm" title="删除此历史运行记录">🗑️ 删除记录</button>
+                </div>
+                <div class="run-paths" id="runPathsBar"></div>
+              </div>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">迭代进度</div>
+                <div class="kpi-val" id="kpiIter">0 / 0</div>
+                <div class="kpi-sub" id="kpiStopReason">准备中</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">基线指标 (<span class="metric-name-label">metric</span>)</div>
+                <div class="kpi-val mono" id="kpiBaseline">—</div>
+                <div class="kpi-sub" id="kpiDirection">—</div>
+              </div>
+              <div class="kpi-card highlight">
+                <div class="kpi-label">当前最优 Champion</div>
+                <div class="kpi-val mono" id="kpiBest">—</div>
+                <div class="kpi-sub" id="kpiImprovement">—</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Ratchet 决策统计</div>
+                <div class="kpi-val" id="kpiRatchet">0 / 0 / 0</div>
+                <div class="kpi-sub">KEEP · DISCARD · CRASH</div>
+              </div>
+              <div class="kpi-card clickable" id="kpiFaultCard" title="点击跳转至故障根因定位台">
+                <div class="kpi-label">定位到的问题 / 告警</div>
+                <div class="kpi-val fault-num" id="kpiFaults">0</div>
+                <div class="kpi-sub">点击查看根因与修复建议 →</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 7-Phase Closed-Loop Pipeline + Metric Chart -->
+          <section class="visual-grid">
+            <div class="card loop-card">
+              <div class="card-header">
+                <h3>7 阶段自主研究闭环状态机</h3>
+                <span id="activePhaseBadge" class="mono-tag">INIT</span>
+              </div>
+              <div id="loopPipeline" class="loop-pipeline"></div>
+              <div class="loop-feedback-bar">
+                <span>↺ 闭环反馈：分析结果自动写入 <code>MEMORY.md</code>，驱动下一轮独立调研避免重复失败路径</span>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <h3>指标演进曲线与 Ratchet 轨迹 <small class="muted">(点击节点查看迭代详情)</small></h3>
+                <div class="chart-legend">
+                  <span class="leg-item"><i class="dot dot-keep"></i>KEEP</span>
+                  <span class="leg-item"><i class="dot dot-discard"></i>DISCARD</span>
+                  <span class="leg-item"><i class="dot dot-crash"></i>CRASH</span>
+                </div>
+              </div>
+              <div id="metricChartContainer" class="chart-box"></div>
+            </div>
+          </section>
+
+          <!-- Lower Workbench Tabs -->
+          <section class="card workbench-card">
+            <div class="tabs-bar">
+              <button class="tab-btn active" data-tab="agents">🤖 多智能体协同 (<span id="tabAgentBadge">7</span>)</button>
+              <button class="tab-btn" data-tab="ideas">💡 Idea 演进与来源论文 (<span id="tabIdeaBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="faults">🎯 故障根因定位 (<span id="tabFaultBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="inspector">🔬 迭代详情与 Diff 解剖</button>
+              <button class="tab-btn" data-tab="git">🔀 Git 版本与提交历史 (<span id="tabGitBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="logs">📜 结构化实时日志 (<span id="tabLogBadge">0</span>)</button>
+              <button class="tab-btn" data-tab="memory">🧠 MEMORY.md & 实验台账</button>
+            </div>
+
+            <!-- Tab 0: Multi-Agent Topology & Message Bus -->
+            <div id="tab-agents" class="tab-panel active">
+              <div class="agents-topology-wrap">
+                <div id="leadAgentSlot" class="lead-agent-slot"></div>
+                <div class="topology-connector">
+                  <span>▼ 主智能体统筹派发任务（调研员 &amp; 诊断专家并行执行 · 风控官 &amp; 🎩品味审稿官并行前置审查） ▲ 次智能体回报结果与告警</span>
+                </div>
+                <div id="subAgentsGrid" class="sub-agents-grid"></div>
+              </div>
+
+              <div class="insp-box" style="margin-top:12px;">
+                <div class="card-header" style="margin-bottom:8px;">
+                  <h4>实时智能体通信总线 (Agent Message Bus · <span id="busCountLabel">0</span> 条协作消息)</h4>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <select id="busAgentFilter" class="mini-select">
+                      <option value="ALL">全部智能体</option>
+                      <option value="lead-coordinator">🧠 主协调官</option>
+                      <option value="sub-researcher">📚 调研员</option>
+                      <option value="sub-diagnostician">🩺 诊断专家</option>
+                      <option value="sub-engineer">🛠️ 代码工程师</option>
+                      <option value="sub-critic">🛡️ 风控审查官</option>
+                      <option value="sub-taste-arbiter">🎩 品味审稿官</option>
+                      <option value="sub-experimenter">🧪 实验分析师</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="agentBusList" class="agent-bus-list"></div>
+              </div>
+            </div>
+
+            <!-- Tab 0.5: Run-Level Dynamic Idea Evolution & Paper Provenance -->
+            <div id="tab-ideas" class="tab-panel">
+              <div class="run-ideas-top">
+                <div id="runMacroIdeaBanner" class="run-macro-banner"></div>
+              </div>
+              <div class="idea-master-detail" style="margin-top:10px;">
+                <div class="insp-box">
+                  <div class="card-header" style="margin-bottom:8px;">
+                    <h4>本次闭环实验内部假设演进链 (点击任意轮次查看转向原因)</h4>
+                    <button class="btn btn-ghost btn-sm" onclick="window.__openIdeaCenter()">🧭 全局科研 Idea 演进中心 →</button>
+                  </div>
+                  <div id="runIdeaStepsList" class="idea-timeline-list"></div>
+                </div>
+                <div class="insp-box">
+                  <div id="runIdeaStepDetail" class="idea-detail-box">
+                    <div class="empty-hint">点击左侧任意轮次假设节点，查看该轮为什么更新了 Idea 以及支撑该假设的顶会/大厂来源论文。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 1: Fault Root-Cause Locator -->
+            <div id="tab-faults" class="tab-panel">
+              <div id="faultsList" class="faults-list"></div>
+            </div>
+
+            <!-- Tab 2: Iteration Deep Inspector -->
+            <div id="tab-inspector" class="tab-panel">
+              <div class="inspector-toolbar">
+                <label>选择迭代轮次：</label>
+                <div id="iterSelectorPills" class="iter-pills"></div>
+              </div>
+              <div id="inspectorContent" class="inspector-content">
+                <div class="empty-hint">选择一轮迭代查看调研文献、诊断报告、假设方案、代码 Diff 与实验日志。</div>
+              </div>
+            </div>
+
+            <!-- Tab 2.5: Git Version Control & Commit History -->
+            <div id="tab-git" class="tab-panel">
+              <div class="git-layout">
+                <div class="git-left">
+                  <div class="insp-box">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4>实验沙箱 Git 仓库 (Ratchet 分支与归档)</h4>
+                      <button id="btnRefreshGit" class="btn btn-ghost btn-sm">↻ 刷新</button>
+                    </div>
+                    <div id="runGitMeta" class="git-meta-bar"></div>
+                    <div class="git-subhead">主线 Champion 提交 (git log)</div>
+                    <div id="runGitCommits" class="git-list"></div>
+                    <div class="git-subhead" style="margin-top:12px;">已归档失败/回滚实验 (refs/autoresearch/failed/*)</div>
+                    <div id="runGitFailedRefs" class="git-list"></div>
+                  </div>
+
+                  <div class="insp-box" style="margin-top:12px;">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4>项目主仓库 Git 管理 (AutoResearch Studio)</h4>
+                    </div>
+                    <div id="projectGitMeta" class="git-meta-bar"></div>
+                    <div id="projectGitChanges" class="git-changes"></div>
+                    <div class="git-commit-bar">
+                      <input id="projectCommitMsg" type="text" placeholder="输入提交信息，例如: feat: 更新研究模板或配置" />
+                      <button id="btnProjectCommit" class="btn btn-primary btn-sm">git commit</button>
+                    </div>
+                    <div class="git-subhead" style="margin-top:10px;">项目提交历史</div>
+                    <div id="projectGitCommits" class="git-list"></div>
+                  </div>
+                </div>
+
+                <div class="git-right">
+                  <div class="insp-box" style="height:100%;">
+                    <div class="card-header" style="margin-bottom:8px;">
+                      <h4 id="gitShowTitle">git show 差异详情</h4>
+                      <span id="gitShowRef" class="mono-tag">点击左侧任意 Commit 或归档 Ref</span>
+                    </div>
+                    <pre id="gitShowStat" class="code-box" style="max-height:150px;"></pre>
+                    <pre id="gitShowPatch" class="code-box" style="max-height:460px;">选择左侧的提交记录查看完整的 git diff 变更内容。</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3: Structured Log Explorer -->
+            <div id="tab-logs" class="tab-panel">
+              <div class="log-filters">
+                <select id="logLevelFilter">
+                  <option value="">全部级别</option>
+                  <option value="DEBUG">DEBUG+</option>
+                  <option value="INFO">INFO+</option>
+                  <option value="WARN">WARN+</option>
+                  <option value="ERROR">ERROR+</option>
+                </select>
+                <select id="logPhaseFilter">
+                  <option value="ALL">全部阶段</option>
+                  <option value="INIT">INIT</option>
+                  <option value="RESEARCH">RESEARCH</option>
+                  <option value="DIAGNOSE">DIAGNOSE</option>
+                  <option value="HYPOTHESIZE">HYPOTHESIZE</option>
+                  <option value="EXPERIMENT">EXPERIMENT</option>
+                  <option value="EVALUATE">EVALUATE</option>
+                  <option value="ANALYZE">ANALYZE</option>
+                  <option value="NEXT_LOOP">NEXT_LOOP</option>
+                </select>
+                <select id="logAgentFilter">
+                  <option value="ALL">全部智能体</option>
+                  <option value="lead-coordinator">🧠 主协调官</option>
+                  <option value="sub-researcher">📚 调研员</option>
+                  <option value="sub-diagnostician">🩺 诊断专家</option>
+                  <option value="sub-engineer">🛠️ 代码工程师</option>
+                  <option value="sub-critic">🛡️ 风控审查官</option>
+                  <option value="sub-taste-arbiter">🎩 品味审稿官</option>
+                  <option value="sub-experimenter">🧪 实验分析师</option>
+                </select>
+                <select id="logIterFilter">
+                  <option value="ALL">全部轮次</option>
+                </select>
+                <input id="logSearchInput" type="text" placeholder="搜索日志消息、事件名、故障码、文件路径..." />
+                <label class="checkbox-inline">
+                  <input id="logOnlyFaults" type="checkbox" /> 仅看问题/告警
+                </label>
+                <button id="btnClearLogFilters" class="btn btn-ghost btn-sm">重置过滤</button>
+              </div>
+              <div id="logTableWrap" class="log-stream"></div>
+            </div>
+
+            <!-- Tab 4: MEMORY.md & results.tsv -->
+            <div id="tab-memory" class="tab-panel">
+              <div class="memory-split">
+                <div class="memory-pane">
+                  <h4>滚动研究记忆 (MEMORY.md)</h4>
+                  <pre id="memoryMdView" class="code-box"></pre>
+                </div>
+                <div class="memory-pane">
+                  <h4>实验台账 (results.tsv)</h4>
+                  <div id="resultsTsvView" class="tsv-wrap"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- New Run Modal -->
+  <div id="newRunModal" class="modal hidden">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>配置并启动新的闭环研究</h3>
+        <button id="btnCloseModal" class="btn-icon">✕</button>
+      </div>
+      <form id="newRunForm" class="modal-body">
+        <div class="form-row">
+          <label>研究任务模板</label>
+          <select id="formTemplate">
+            <option value="ml-nano-regression">ML 非线性回归与优化器自动研究 (ml-nano-regression)</option>
+            <option value="hybrid-search-ranker">混合检索引擎排序算法自动研究 (hybrid-search-ranker)</option>
+            <option value="icml2027-streaming-wam-inference">ICML 2027 · 流式世界模型推理优化 → 解耦 WAM (算法层)</option>
+            <option value="icdcs2027-edge-cloud-wam">ICDCS 2027 · 边-云协同流式 WAM 实时调度 (系统层)</option>
+            <option value="custom">自定义本地代码库项目 (Custom Workspace)</option>
+          </select>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>任务标题</label>
+            <input id="formTitle" type="text" placeholder="例如：优化回归模型验证集 MSE" />
+          </div>
+          <div class="form-row">
+            <label>最大闭环迭代轮数</label>
+            <input id="formMaxIter" type="number" min="1" max="30" value="6" />
+          </div>
+        </div>
+
+        <div id="customFields" class="custom-fields hidden">
+          <div class="form-row">
+            <label>工作区绝对路径 (Workspace Dir)</label>
+            <input id="formWorkspaceDir" type="text" placeholder="C:\path\to\your\project" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>允许修改的文件 (逗号分隔)</label>
+              <input id="formEditableFiles" type="text" value="model.mjs" />
+            </div>
+            <div class="form-row">
+              <label>评测命令 (Eval Command)</label>
+              <input id="formEvalCommand" type="text" value="node eval.mjs" />
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>主指标名称</label>
+              <input id="formMetricName" type="text" value="primary_metric" />
+            </div>
+            <div class="form-row">
+              <label>优化方向</label>
+              <select id="formDirection">
+                <option value="minimize">越小越好 (minimize)</option>
+                <option value="maximize">越大越好 (maximize)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-divider">研究引擎 / LLM 配置</div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>推理引擎 (Provider)</label>
+            <select id="formProvider">
+              <option value="builtin-local">内置本地自主研究引擎 (免 API Key，开箱即用)</option>
+              <option value="openai-compatible">OpenAI 兼容接口 (OpenAI / DeepSeek / OpenRouter / Ollama)</option>
+              <option value="anthropic">Anthropic Claude API</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>目标达标阈值 (可选，达到自动停止)</label>
+            <input id="formTargetMetric" type="text" placeholder="留空则跑满最大轮数" />
+          </div>
+        </div>
+
+        <div id="llmApiFields" class="custom-fields hidden">
+          <div class="form-row">
+            <label>API Base URL</label>
+            <input id="formBaseUrl" type="text" value="https://api.openai.com/v1" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label>主智能体 Model (Lead Coordinator)</label>
+              <input id="formModel" type="text" value="gpt-4o" />
+            </div>
+            <div class="form-row">
+              <label>次智能体 Model (可选，留空同主模型)</label>
+              <input id="formSubModel" type="text" placeholder="例如: gpt-4o-mini / deepseek-chat" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label>API Key (仅内存使用，落盘自动脱敏)</label>
+            <input id="formApiKey" type="password" placeholder="sk-..." />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <label class="checkbox-inline">
+            <input id="formOnlineResearch" type="checkbox" checked /> 启用 arXiv / GitHub 实时在线调研（失败自动降级本地库）
+          </label>
+          <label class="checkbox-inline">
+            <input id="formAutoRepair" type="checkbox" checked /> 启用风控前置拦截与崩溃自动自愈（防实验崩溃）
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="checkbox-inline">
+            <input id="formStepMode" type="checkbox" /> 单步模式（每完成 1 轮自动暂停供人工审查）
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btnCancelModal" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">🚀 创建并启动闭环研究</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 2027 Submission Compliance Center -->
+  <div id="submissionModal" class="modal hidden">
+    <div class="modal-backdrop" id="subBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>📅 2027 顶会投稿合规中心</h3>
+        <button id="btnCloseSub" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-divider">① 投稿倒计时（AoE = UTC-12）</div>
+        <div id="deadlineBoard" class="deadline-board"></div>
+        <div class="muted" style="font-size:11.5px;">日期来源会逐条标注；标注 unverified 的条目仅来自上游线程，请在官网核对。</div>
+
+        <div class="form-divider">② 参考文献验真（防止 AI 编造“幽灵文献”）</div>
+        <textarea id="bibInput" class="bib-input" placeholder="粘贴 BibTeX 条目…（通过 arXiv / Crossref 核验标题与第一作者）"></textarea>
+        <div class="bib-actions">
+          <label class="checkbox-inline"><input id="bibOffline" type="checkbox" /> 离线模式（仅格式/幻觉特征检查）</label>
+          <button type="button" id="btnBibVerify" class="btn btn-primary btn-sm">验证粘贴的 BibTeX</button>
+          <button type="button" id="btnBibCurated" class="btn btn-secondary btn-sm">验证系统内置文献库</button>
+        </div>
+        <div id="bibReport" class="bib-report"></div>
+
+        <div class="form-divider">③ AI 使用披露声明生成器（基于真实 runId 实验台账）</div>
+        <div class="bib-actions">
+          <select id="discRun" class="mini-select" style="min-width:260px;"></select>
+          <select id="discVenue" class="mini-select">
+            <option value="icml">ICML 2027 · AI Disclosure Statement</option>
+            <option value="icdcs">IEEE ICDCS 2027 · Acknowledgments</option>
+          </select>
+          <button type="button" id="btnDisclosure" class="btn btn-primary btn-sm">生成 LaTeX</button>
+          <button type="button" id="btnDiscCopy" class="btn btn-ghost btn-sm">复制</button>
+        </div>
+        <div id="discWhere" class="muted" style="font-size:11.5px;"></div>
+        <pre id="discOut" class="code-box" style="max-height:260px;">选择一个 run 并点击“生成 LaTeX”。</pre>
+        <div class="muted" style="font-size:11.5px;">人工核验相关表述被刻意留成 [AUTHORS TO CONFIRM] 占位符：披露内容只应陈述真实发生的事实。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report Export Modal -->
+  <div id="reportModal" class="modal hidden">
+    <div class="modal-backdrop" id="reportBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>📄 闭环研究总结报告 (REPORT.md)</h3>
+        <button id="btnCloseReport" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span id="reportPathHint" class="muted mono" style="font-size:11.5px;"></span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btnCopyReport" class="btn btn-secondary btn-sm">复制 Markdown</button>
+            <button type="button" id="btnDownloadReport" class="btn btn-primary btn-sm">⬇ 下载 REPORT.md</button>
+          </div>
+        </div>
+        <pre id="reportMarkdownBox" class="code-box" style="max-height:520px;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Paper Provenance Deep-Dive Modal -->
+  <div id="paperDetailModal" class="modal hidden">
+    <div class="modal-backdrop" id="paperBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3 id="paperModalTitle">📚 来源论文溯源详情</h3>
+        <button id="btnClosePaperModal" class="btn-icon">✕</button>
+      </div>
+      <div id="paperModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Research Taste Skill Specification Modal -->
+  <div id="tasteSkillModal" class="modal hidden">
+    <div class="modal-backdrop" id="tasteSkillBackdrop"></div>
+    <div class="modal-dialog wide">
+      <div class="modal-header">
+        <h3>🎩 科研品味评审 Skill (research-taste-critic) · 四大法典与 6 维反通胀量表</h3>
+        <button id="btnCloseTasteSkill" class="btn-icon">✕</button>
+      </div>
+      <div id="tasteSkillBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Custom Idea Submission & Sub-Agent Taste Scoring Modal -->
+  <div id="customIdeaModal" class="modal hidden">
+    <div class="modal-backdrop" id="customIdeaBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>+ 提交自定义 Idea · 触发🎩科研品味子智能体打分</h3>
+        <button id="btnCloseCustomIdea" class="btn-icon">✕</button>
+      </div>
+      <form id="customIdeaForm" class="modal-body">
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>所属研究赛道</label>
+            <select id="customIdeaTrack">
+              <option value="wam-icml">ICML 2027 · 流式 WAM 算法赛道</option>
+              <option value="edge-cloud">IEEE ICDCS 2027 · 边云协同系统赛道</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>版本号 / 目标会议</label>
+            <div style="display:flex;gap:6px;">
+              <input id="customIdeaVersion" type="text" value="v3.2-Custom" style="width:42%;" />
+              <input id="customIdeaVenue" type="text" value="ICML 2027" style="width:58%;" />
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Idea 核心标题</label>
+          <input id="customIdeaTitle" type="text" placeholder="例如：基于闭式马氏新息门控的跨底座零微调流式 WAM 推理" required />
+        </div>
+        <div class="form-row">
+          <label>一句话核心卖点 (One-Liner)</label>
+          <input id="customIdeaOneLiner" type="text" placeholder="说明做减法砍掉了什么包袱、解决了什么反直觉痛点" />
+        </div>
+        <div class="form-row">
+          <label>核心技术机制、极简基线对比与理论/系统边界</label>
+          <textarea id="customIdeaMechanism" class="bib-input" placeholder="详细描述核心算子/调度律、是否为 0 新增神经网络、如何击败 5~15 行极简基线（如 EMA / 1-Slot Overwrite）及失效边界..."></textarea>
+        </div>
+        <div class="form-row">
+          <label>硬件算力约束（默认严守 node106 单张 A100 80GB 配额）</label>
+          <input id="customIdeaHardware" type="text" value="严守单卡配额：1 × NVIDIA A100 (80GB @ node106) + 边缘 RTX 4060 (8GB) + i9 控台" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btnCancelCustomIdea" class="btn btn-ghost">取消</button>
+          <button type="submit" class="btn btn-primary">🎩 提交并由品味子智能体打分</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+    <script>window.__STATIC_SNAPSHOT_URL__ = './static-snapshot.json';</script>
+  <script src="./app.js"></script>
+</body>
+</html>
+
