@@ -1,5 +1,5 @@
 """
-SP-NW-Kin (v4.8-ICML) + PI0.5 Inference Server (Python 3.12 + lerobot 0.7.0, CUDA GPU 0)
+SP-NW-Kin (v4.9-ICML) + PI0.5 Inference Server (Python 3.12 + lerobot 0.7.0, CUDA GPU 0)
 ========================================================================================
 Runs inside `node106`'s `.venv_pi05` (Python 3.12) and serves deterministic,
 offline-loaded `PI05Policy` inference + plug-in `SPNWMemV45` (`SP-NW-Kin` on `K = SE(3) x G`)
@@ -65,6 +65,7 @@ VALID_METHODS = (
     "spnw_kin_no_abstain",
     "spnw_v47_kin",
     "spnw_v48_kin",
+    "spnw_v49_kin",
     "spnw_global_flush",
 )
 
@@ -157,6 +158,23 @@ def compute_unit_descriptors(z_dual: torch.Tensor) -> torch.Tensor:
     return F.normalize(pooled, p=2, dim=-1, eps=1e-6)
 
 
+def compute_centered_innovation(z_live: torch.Tensor, z_hat_blocks: torch.Tensor) -> torch.Tensor:
+    """
+    Memory-Cone Anisotropy-Centered Block Innovation (All-but-the-Top on recalled memory cone).
+    Subtracts the recalled memory spatial mean `mu_ref` (`[2, 1, D]`) from both live (`z_live_pool`)
+    and recalled (`z_hat_pool`) pooled `8x8` block descriptors before unit-sphere normalization.
+    Uses zero extra slot storage (`mem_slots_mb = 32.0 MiB` exact at K=16), never self-contaminates
+    clean border blocks under 75% textured checkerboard, and never degenerates under 100% uniform glare.
+    Returns `e_tr` of shape `[2, 64]` in `[0, 2]`.
+    """
+    z_live_pool = tokens_to_blocks(z_live.float())[0].mean(dim=2)  # [2, 64, D]
+    z_hat_pool = z_hat_blocks.float().mean(dim=2)  # [2, 64, D]
+    mu_ref = z_hat_pool.mean(dim=1, keepdim=True)  # [2, 1, D]
+    u_live = F.normalize(z_live_pool - mu_ref, p=2, dim=-1, eps=1e-6)
+    u_hat = F.normalize(z_hat_pool - mu_ref, p=2, dim=-1, eps=1e-6)
+    return torch.linalg.norm(u_live - u_hat, dim=-1)
+
+
 def compute_image_block_stats(img_u8: np.ndarray, grid_n: int = 8) -> Tuple[np.ndarray, np.ndarray]:
     """
     Compute per-block pixel std and mean intensity on an `8x8` grid (equivalent to
@@ -236,32 +254,42 @@ class SPNWMemV45:
         self.sigma_flush = float(hp.get("sigma_flush", 2.0 * base_scale))
         self.w_weight = float(hp.get("w_weight", 0.75))
         self.w_min = float(hp.get("w_min", 5e-4))
-        self.gamma_e = float(hp.get("gamma_e", 0.12))
         self.gamma_rel = float(hp.get("gamma_rel", 2.2))
         self.tau_flat = float(hp.get("tau_flat", 6.5))
         self.rho_dense = float(hp.get("rho_dense", 0.55))
         self.flat_area_min = float(hp.get("flat_area_min", 0.25))
-        # Kinematic-phase & covering-ball support flags (factorized cleanly for v4.8-ICML):
+        # Kinematic-phase, covering-ball support, centered innovation & bounded local refresh tie-breaker:
         self.use_kinematic_phase = method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
+            "spnw_v49_kin",
             "spnw_kin_no_abstain",
             "worldmem_kin",
         )
         self.use_support_gate = method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
+            "spnw_v49_kin",
             "spnw_se3_abstain",
             "worldmem_kin",
         )
+        self.use_support_abstention = self.use_support_gate
         self.use_freshness_weights = method in (
             "spnw_v45",
             "spnw_se3_abstain",
             "spnw_kin_no_abstain",
             "spnw_v47_kin",
             "spnw_v48_kin",
+            "spnw_v49_kin",
             "spnw_global_flush",
         )
+        self.use_centered_innovation = bool(
+            hp.get("use_centered_innovation", method == "spnw_v49_kin")
+        )
+        default_gamma_e = 0.30 if self.use_centered_innovation else 0.12
+        self.gamma_e = float(hp.get("gamma_e", default_gamma_e))
+        default_kappa_tie = 0.25 if method == "spnw_v49_kin" else 0.0
+        self.kappa_tie = float(hp.get("kappa_tie", default_kappa_tie))
         self.lambda_grip = float(hp.get("lambda_grip", 4.0))
         default_eta = 0.025 if method == "spnw_v47_kin" else 0.0
         self.recency_eta = float(hp.get("recency_eta", default_eta))
@@ -271,16 +299,18 @@ class SPNWMemV45:
         self.n_blocks = self.grid_n * self.grid_n  # 64 per camera
 
         # Slot storage (exact 32.0 MiB at K=16, D=2048 BF16; ZERO duplicate descriptor bank!):
-        #   slot_p:    List[[7] float32]
-        #   slot_g:    List[float] (gripper aperture |q0|+|q1| in meters)
-        #   slot_z:    List[[2, 256, D] bfloat16] (native-scale tokens)
-        #   slot_w:    List[[2, 64] float32]      (per-camera, per-block freshness weights)
-        #   slot_born: List[int]
+        #   slot_p:       List[[7] float32]
+        #   slot_g:       List[float] (gripper aperture |q0|+|q1| in meters)
+        #   slot_z:       List[[2, 256, D] bfloat16] (native-scale tokens)
+        #   slot_w:       List[[2, 64] float32]      (per-camera, per-block freshness weights)
+        #   slot_born:    List[int]                  (initial discovery step for mature_age)
+        #   slot_updated: List[int]                  (most recent write/merge step for local tie-break)
         self.slot_p: List[torch.Tensor] = []
         self.slot_g: List[float] = []
         self.slot_z: List[torch.Tensor] = []
         self.slot_w: List[torch.Tensor] = []
         self.slot_born: List[int] = []
+        self.slot_updated: List[int] = []
 
         # Last-clean-hold state (includes pose for 100% fair Auto-Gate symmetry!)
         self.last_clean_z: Optional[torch.Tensor] = None
@@ -303,6 +333,33 @@ class SPNWMemV45:
         self.autogate_fp: int = 0
         self.autogate_tn: int = 0
         self.autogate_fn: int = 0
+        self.reset()
+
+    def reset(self) -> None:
+        self.slot_p.clear()
+        self.slot_g.clear()
+        self.slot_z.clear()
+        self.slot_w.clear()
+        self.slot_born.clear()
+        self.slot_updated.clear()
+        self.last_clean_z = None
+        self.last_clean_p = None
+        self.step = 0
+        self.flush_log.clear()
+        self.shift_refresh_log.clear()
+        self.d_mins.clear()
+        self.n_effs.clear()
+        self.substitutions = 0
+        self.approach_substitutions = 0
+        self.transport_substitutions = 0
+        self.phase_abstentions = 0
+        self.contact_abstentions = 0
+        self.phase_mismatch_abstentions = 0
+        self.total_queries = 0
+        self.autogate_tp = 0
+        self.autogate_fp = 0
+        self.autogate_tn = 0
+        self.autogate_fn = 0
 
     def _compute_weights(
         self, p_t: torch.Tensor, g_t: float = 0.0774
@@ -348,6 +405,20 @@ class SPNWMemV45:
                 lk = lk - self.recency_eta * ages
         else:
             lk = lk.expand(m, 2, self.n_blocks)
+
+        # Bounded Local-Cluster Refresh Tie-Breaker (`spnw_v49_kin`, zero unbounded landmark decay!):
+        if self.kappa_tie > 0.0 and len(self.slot_updated) == m:
+            m_star = int(torch.argmin(d2_eff).item())
+            d2_star = se3_d2(pm, pm[m_star], self.lambda_rot)
+            if self.use_kinematic_phase and gm is not None:
+                dg_star = self.lambda_grip * (gm - gm[m_star]).abs()
+                d2_star = d2_star + dg_star * dg_star
+            in_loc = d2_star <= (self.sigma_flush * self.sigma_flush)
+            in_loc[m_star] = True
+            um = torch.tensor(self.slot_updated, device=self.device, dtype=torch.float32)
+            du_loc = (um[in_loc].max() - um).clamp(min=0.0)
+            psi_tie = self.kappa_tie * torch.tanh(du_loc / max(1.0, 2.0 * float(self.mature_age)))
+            lk = lk - psi_tie.view(m, 1, 1)
 
         if self.top_k is not None:
             k_eff = min(int(self.top_k), m)
@@ -408,12 +479,14 @@ class SPNWMemV45:
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
+            self.slot_updated.append(self.step)
             if len(self.slot_p) > self.K:
                 self.slot_p.pop(0)
                 self.slot_g.pop(0)
                 self.slot_z.pop(0)
                 self.slot_w.pop(0)
                 self.slot_born.pop(0)
+                self.slot_updated.pop(0)
             return
 
         if self.method in ("worldmem_tight", "worldmem_soft", "worldmem_kin"):
@@ -422,9 +495,10 @@ class SPNWMemV45:
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
+            self.slot_updated.append(self.step)
             return
 
-        # spnw_v45, spnw_v47_kin & spnw_global_flush:
+        # SP-NW family (`spnw_v45`, `spnw_v47_kin`, `spnw_v48_kin`, `spnw_v49_kin`, ablations):
         if len(self.slot_p) > 0:
             pm = torch.stack(self.slot_p, dim=0)
             d2_s = se3_d2(pm, p_t, self.lambda_rot)
@@ -445,6 +519,10 @@ class SPNWMemV45:
                 self.slot_p[ni] = blend_pose7(self.slot_p[ni], p_t, alpha_new=0.30)
                 self.slot_g[ni] = 0.70 * self.slot_g[ni] + 0.30 * float(g_t)
                 self.slot_w[ni] = torch.clamp(ow * 0.3 + 0.7, max=1.0)
+                # Preserve self.slot_born[ni] as initial discovery time for mature_age,
+                # while updating self.slot_updated[ni] for local-cluster refresh tie-breaking!
+                if ni < len(self.slot_updated):
+                    self.slot_updated[ni] = self.step
                 return
 
         if len(self.slot_p) < self.K:
@@ -453,6 +531,7 @@ class SPNWMemV45:
             self.slot_z.append(z_bf16.clone())
             self.slot_w.append(nw)
             self.slot_born.append(self.step)
+            self.slot_updated.append(self.step)
             return
 
         pm = torch.stack(self.slot_p, dim=0)
@@ -472,6 +551,7 @@ class SPNWMemV45:
         self.slot_z[ev] = z_bf16.clone()
         self.slot_w[ev] = nw
         self.slot_born[ev] = self.step
+        self.slot_updated[ev] = self.step
 
     def _run_autogate(
         self,
@@ -481,26 +561,93 @@ class SPNWMemV45:
         has_mature: bool,
         has_any_mem: bool,
         d_min_mat: float = 999.0,
+        d_min_se3: float = 999.0,
+        d_min_mat_se3: float = 999.0,
     ) -> Tuple[np.ndarray, List[str]]:
         """
-        Unified 2-Signal Zero-DNN Geometric Auto-Gate (per camera c in {0, 1}, Eq. 7):
-          Signal 1a/1b (Full-Frame & Residual-Confirmed Partial Flat Dropout):
-            Signal 1a flags >= 85% FOV flat sensor dropouts immediately; Signal 1b confirms
-            partial dark (`b_std < tau_flat, b_mean < 30, e_tr > gamma_e`) or uniform bright/gray
-            (`b_std < 1.8, e_tr > 3*gamma_e`) blockers covering >= `flat_area_min` (25% FOV).
-          Signal 2 (Sparsity-vs-Density Textured Occlusion Gate):
-            Under mature kinematic proximity (`d_min_mat <= 2.5*tau_p` on static c=0;
-            `d_min_mat <= tau_p` on moving wrist c=1), separates dense foreground textured
-            occluders (`> rho_dense = 55%` of non-flat FOV exceeding `3.0 * gamma_e`) from
-            sparse physical object shifts (`<= 55%`, allowing flush + write).
+        Unified Zero-DNN Geometric Auto-Gate (per camera c in {0, 1}):
+          - When `self.use_centered_innovation` is True (`spnw_v49_kin`):
+            Station-Aware Spatial-Coherence Auto-Gate driven by Memory-Cone Anisotropy-Centered
+            Block Innovation (`e_tr` with `mu_ref` removed), separating static third-person
+            `agentview` (`c=0`, pure-SE(3) station guard `<= 4.5 * sigma_loc`, immune to gripper
+            closure) from ego-moving `wrist` (`c=1`, tight kinematic proximity `<= 0.5 * sigma_loc`,
+            eliminating close-range dark-fixture parallax FPs), with adaptive ViT self-attention
+            bleed suppression (`tau_dense = max(3.0 * gamma_e, 0.75 * q75)`).
+          - When `self.use_centered_innovation` is False: preserves legacy v4.8 behavior intact.
         """
         occ_mask = np.zeros((2, self.n_blocks), dtype=bool)
         states = ["clean", "clean"]
-        if not has_any_mem:
-            return occ_mask, states
-
         imgs = (img_agent_u8, img_wrist_u8)
         e_np = e_tr.detach().cpu().numpy() if e_tr is not None else None
+
+        if self.use_centered_innovation:
+            r_sup = self.r_support_mult * self.sigma_loc  # exact Proposition-2 covering radius (0.125 m)
+            for c in range(2):
+                b_std, b_mean = compute_image_block_stats(imgs[c], grid_n=self.grid_n)
+                dark_blk = (b_std < self.tau_flat) & (b_mean < 30.0)
+                unif_blk = b_std < 1.8
+                wash_blk = (b_std < self.tau_flat) & (b_mean > 235.0)
+                flat_blk = dark_blk | unif_blk
+
+                # Signal 1a: Full-frame sensor dropout or saturated glare washout (>= 85% FOV)
+                if float((flat_blk | wash_blk).mean()) >= 0.85:
+                    occ_mask[c] = flat_blk | wash_blk
+                    states[c] = "occ_flat_full"
+                    continue
+
+                if (not has_any_mem) or (e_np is None):
+                    states[c] = "clean"
+                    continue
+
+                ec = e_np[c]
+                if c == 0:
+                    # Static third-person agentview: Proposition-2 covering-radius station guard
+                    # (`r_sup = 2.5 * sigma_loc = 0.125 m < 0.133 m` peripheral pan jumps, while
+                    # covering 10-step active execution chunks `~0.04-0.09 m`!)
+                    elig_flat = d_min_se3 <= r_sup
+                    elig_dense = has_mature and (d_min_se3 <= r_sup)
+                else:
+                    # Ego-moving wrist camera: tight kinematic proximity (0.025 m) eliminates
+                    # close-range dark-stove parallax false positives!
+                    elig_flat = has_mature and (d_min_mat <= 0.5 * self.sigma_loc)
+                    elig_dense = elig_flat
+
+                # Signal 1b FIRST (partial flat blocker >= 25% FOV, preventing ViT border bleed hijack!):
+                cand_flat = (dark_blk & (ec > self.gamma_e)) | (
+                    unif_blk & (ec > 3.45 * self.gamma_e)
+                )
+                if elig_flat and float(cand_flat.mean()) >= self.flat_area_min:
+                    occ_mask[c] = cand_flat
+                    states[c] = "occ_flat_partial"
+                    continue
+
+                # Signal 2: Dense textured checkerboard or two-zone optical glare (specular core + flare halo)
+                # with 3x3 2D spatial coherence (>= 4/9 active neighbors) & macroscopic area >= rho_dense (0.50)
+                if elig_dense:
+                    glare_core = (b_std < 6.0) & (b_mean > 228.0) & (ec > 2.0 * self.gamma_e)
+                    if int(glare_core.sum()) >= 10:
+                        glare_cand = glare_core | ((b_mean > 168.0) & (ec > 1.75 * self.gamma_e))
+                    else:
+                        glare_cand = glare_core
+                    tex_anom = (~flat_blk) & (ec > 2.85 * self.gamma_e)
+                    raw_c = (glare_cand | tex_anom).reshape(self.grid_n, self.grid_n)
+                    pad = np.pad(raw_c.astype(np.int32), 1, mode="constant")
+                    nb = sum(
+                        pad[dr : dr + self.grid_n, dc : dc + self.grid_n]
+                        for dr in range(3)
+                        for dc in range(3)
+                    )
+                    coh = (raw_c & (nb >= 4)).reshape(self.n_blocks)
+                    if float(coh.mean()) >= self.rho_dense:
+                        occ_mask[c] = coh
+                        states[c] = "occ_dense"
+                        continue
+
+                states[c] = "clean"
+            return occ_mask, states
+
+        if not has_any_mem:
+            return occ_mask, states
 
         for c in range(2):
             b_std, b_mean = compute_image_block_stats(imgs[c], grid_n=self.grid_n)
@@ -603,7 +750,7 @@ class SPNWMemV45:
         p_t = normalize_pose7(torch.as_tensor(pose7_np, device=self.device, dtype=torch.float32))
         z_live = torch.stack([emb_agent[0], emb_wrist[0]], dim=0).to(device=self.device)  # [2, 256, D]
         z_live_bf16 = z_live.to(torch.bfloat16)
-        desc_live = compute_unit_descriptors(z_live)  # [2, 64, D] float32
+        desc_live = None if self.use_centered_innovation else compute_unit_descriptors(z_live)
 
         # Compute pre-write retrieval & residual against existing memory
         has_any_mem = (
@@ -615,6 +762,7 @@ class SPNWMemV45:
         has_mature_near = False
         d_min_all = 999.0
         d_min_mat = 999.0
+        d_min_mat_se3 = 999.0
         n_eff = 1.0
         a_ret = None
         top_idx = None
@@ -625,36 +773,47 @@ class SPNWMemV45:
 
         if self.method == "last_clean_hold":
             if self.last_clean_z is not None and self.last_clean_p is not None:
-                last_desc = compute_unit_descriptors(self.last_clean_z)
-                e_tr = torch.linalg.norm(desc_live - last_desc, dim=-1)  # [2, 64]
+                if self.use_centered_innovation:
+                    last_blocks, _ = tokens_to_blocks(self.last_clean_z.float())
+                    e_tr = compute_centered_innovation(z_live, last_blocks)
+                else:
+                    assert desc_live is not None
+                    last_desc = compute_unit_descriptors(self.last_clean_z)
+                    e_tr = torch.linalg.norm(desc_live - last_desc, dim=-1)  # [2, 64]
                 d_min_all = float(
                     torch.sqrt(se3_d2(self.last_clean_p.unsqueeze(0), p_t, self.lambda_rot).clamp(min=0.0)).item()
                 )
                 d_min_mat = d_min_all
+                d_min_mat_se3 = d_min_all
                 has_any_mature = self.step > self.mature_age
                 has_mature_near = has_any_mature and (d_min_mat <= self.tau_p)
         elif len(self.slot_p) > 0:
             a_ret, top_idx, d2_all, d_min_all, d_min_kin, n_eff = self._compute_weights(p_t, g_t=grip_aperture)
             z_hat_blocks_cached, desc_hat, g_cached = self._retrieve_native_and_desc(a_ret, top_idx)
-            e_tr = torch.linalg.norm(desc_live - desc_hat, dim=-1)  # [2, 64] in [0, 2]
+            if self.use_centered_innovation:
+                e_tr = compute_centered_innovation(z_live, z_hat_blocks_cached)  # [2, 64] in [0, 2]
+            else:
+                assert desc_live is not None
+                e_tr = torch.linalg.norm(desc_live - desc_hat, dim=-1)  # [2, 64] in [0, 2]
             mature_idx = [
                 si for si, born in enumerate(self.slot_born) if (self.step - born) >= self.mature_age
             ]
             if mature_idx:
                 has_any_mature = True
+                d_min_mat_se3 = float(torch.sqrt(d2_all[mature_idx].min().clamp(min=0.0)).item())
                 if self.use_kinematic_phase and len(self.slot_g) == len(self.slot_p):
                     gm_t = torch.tensor(self.slot_g, device=self.device, dtype=torch.float32)
                     d2_kin_all = d2_all + (self.lambda_grip * (gm_t - float(grip_aperture))) ** 2
                     d_min_mat = float(torch.sqrt(d2_kin_all[mature_idx].min().clamp(min=0.0)).item())
                 else:
-                    d_min_mat = float(torch.sqrt(d2_all[mature_idx].min().clamp(min=0.0)).item())
+                    d_min_mat = d_min_mat_se3
                 has_mature_near = d_min_mat <= self.tau_p
             self.d_mins.append(d_min_all)
             self.n_effs.append(n_eff)
         else:
             d_min_kin = 999.0
 
-        # Determine occlusion mask via oracle or Unified 2-Signal Zero-DNN Auto-Gate
+        # Determine occlusion mask via oracle or Unified Zero-DNN Auto-Gate
         states = ["oracle", "oracle"]
         if self.gate_mode == "oracle":
             if oracle_occ_mask is not None:
@@ -669,6 +828,8 @@ class SPNWMemV45:
                 has_mature=has_any_mature,
                 has_any_mem=has_any_mem,
                 d_min_mat=d_min_mat,
+                d_min_se3=d_min_all,
+                d_min_mat_se3=d_min_mat_se3,
             )
             self._update_autogate_metrics(occ_mask, oracle_occ_mask)
 
@@ -805,7 +966,11 @@ class SPNWMemV45:
         fl_pre = sum(
             1 for f in self.flush_log if f["phase"] in ("phase_a_init", "phase_b_peripheral")
         )
-        fl_post = sum(1 for f in self.flush_log if f["phase"] == "phase_c_reobs")
+        fl_post = sum(
+            1
+            for f in self.flush_log
+            if f["phase"] == "phase_c_reobs" or str(f["phase"]).startswith("phase_c_")
+        )
         fl_exec = sum(1 for f in self.flush_log if f["phase"] == "exec")
 
         slots_bytes = 0

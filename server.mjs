@@ -32,6 +32,7 @@ const SERVER_STARTED_AT = new Date().toISOString();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const FIGURES_DIR = path.join(PROJECT_ROOT, 'papers', 'figures');
 const RUNS_DIR = path.join(PROJECT_ROOT, 'runs');
 fs.mkdirSync(RUNS_DIR, { recursive: true });
 
@@ -43,6 +44,7 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.pdf': 'application/pdf',
   '.txt': 'text/plain; charset=utf-8',
 };
 
@@ -551,6 +553,36 @@ export function createServer() {
           });
           return;
         }
+      }
+
+      // -------------------- PUBLICATION & SIMULATOR FIGURES --------------------
+      const figMatch = pathname.match(/^\/figures\/([^/]+)$/);
+      if (figMatch && (method === 'GET' || method === 'HEAD')) {
+        const rawName = decodeURIComponent(figMatch[1]);
+        const safeName = path.basename(rawName);
+        const ext = path.extname(safeName).toLowerCase();
+        if (safeName !== rawName || !['.png', '.pdf'].includes(ext)) {
+          return sendJson(res, 404, { error: 'Not Found' });
+        }
+        const resolvedFiguresRoot = path.resolve(FIGURES_DIR);
+        const figPath = path.resolve(resolvedFiguresRoot, safeName);
+        if (
+          !figPath.startsWith(resolvedFiguresRoot + path.sep) ||
+          !fs.existsSync(figPath) ||
+          !fs.statSync(figPath).isFile()
+        ) {
+          return sendJson(res, 404, { error: 'Not Found' });
+        }
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'no-cache',
+        });
+        if (method === 'HEAD') {
+          res.end();
+          return;
+        }
+        fs.createReadStream(figPath).pipe(res);
+        return;
       }
 
       // -------------------- STATIC FILES --------------------

@@ -1340,3 +1340,245 @@ html[data-theme="dark"] .taste-score-big {
   .taste-axes-grid,
   .taste-critiques-grid { grid-template-columns: 1fr; }
 }
+
+/* ============================================================================
+   MuJoCo Dual-Camera Simulator Rollouts & ICML/ACL Publication Figure Gallery
+   ============================================================================ */
+.sim-gallery-panel {
+  border: 1.5px solid rgba(2, 132, 199, 0.34);
+  background: linear-gradient(180deg, rgba(2, 132, 199, 0.04) 0%, var(--bg-card) 130px);
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.04);
+}
+html[data-theme="dark"] .sim-gallery-panel {
+  border-color: rgba(56, 189, 248, 0.32);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.07) 0%, var(--bg-card) 140px);
+}
+
+.sim-gallery-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.sim-gallery-title {
+  margin: 2px 0 4px;
+  font-size: 16.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.sim-gallery-sub {
+  margin: 0;
+  font-size: 12.2px;
+  max-width: 780px;
+}
+
+.sim-gallery-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sim-filter-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.sim-filter-pill:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.sim-filter-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.25);
+}
+
+.sim-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sim-fig-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.sim-fig-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
+}
+.sim-fig-card.featured-sim {
+  border: 1.5px solid rgba(2, 132, 199, 0.45);
+  background: linear-gradient(180deg, rgba(2, 132, 199, 0.04), var(--bg-card) 42%);
+}
+
+.sim-fig-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-wrap: wrap;
+}
+.sim-fig-venue-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sim-fig-zoom-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.sim-fig-stage {
+  position: relative;
+  background: #ffffff;
+  min-height: 215px;
+  max-height: 340px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+html[data-theme="dark"] .sim-fig-stage {
+  background: #f8fafc;
+}
+.sim-fig-img {
+  max-width: 100%;
+  max-height: 316px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  border-radius: 4px;
+}
+
+.sim-fig-fallback {
+  width: 100%;
+  padding: 22px 16px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--accent);
+  background: var(--bg-subtle);
+  color: var(--text);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+html[data-theme="dark"] .sim-fig-stage .sim-fig-fallback {
+  background: #161e2e;
+  color: #e6edf7;
+}
+.sim-fig-fallback-title {
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--accent);
+}
+.sim-fig-fallback-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  max-width: 440px;
+  line-height: 1.45;
+}
+
+.sim-fig-body {
+  padding: 11px 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.sim-fig-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.38;
+  color: var(--text);
+}
+.sim-fig-proof {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.52;
+  color: var(--text-muted);
+}
+.sim-fig-proof strong {
+  color: var(--text);
+}
+
+/* Lightbox Full-Resolution Modal */
+.modal-dialog.lightbox-dialog {
+  width: min(1240px, 96vw);
+  max-height: 93vh;
+  display: flex;
+  flex-direction: column;
+}
+.lightbox-header {
+  padding: 11px 16px;
+}
+.lightbox-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+}
+.lightbox-img-stage {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  overflow: auto;
+}
+.lightbox-img-stage img {
+  max-width: 100%;
+  max-height: 70vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+.lightbox-caption-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 8px;
+  padding: 11px 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+@media (max-width: 980px) {
+  .sim-gallery-grid {
+    grid-template-columns: 1fr;
+  }
+}

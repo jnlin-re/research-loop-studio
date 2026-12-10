@@ -842,8 +842,8 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
     v36_safety_em, v36_safety_f1 = [], []
     v35_safety_em, v35_safety_f1 = [], []
 
-    raw_hits_with_bos, deb_hits_with_bos = [], []
-    raw_hits_clause_only, deb_hits_clause_only = [], []
+    raw_hits_with_bos, deb_hits_with_bos, v37_hits_with_bos = [], [], []
+    raw_hits_clause_only, deb_hits_clause_only, v37_hits_clause_only = [], [], []
 
     n_layers_detected = 18
     layer_bos_sink_accum: List[List[float]] = []
@@ -852,8 +852,10 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
     layer_ant_deb_accum: List[List[float]] = []
     layer_raw_rec1_with_bos: List[List[float]] = []
     layer_deb_rec1_with_bos: List[List[float]] = []
+    layer_v37_rec1_with_bos: List[List[float]] = []
     layer_raw_rec1_clause: List[List[float]] = []
     layer_deb_rec1_clause: List[List[float]] = []
+    layer_v37_rec1_clause: List[List[float]] = []
 
     by_category: Dict[str, Dict[str, List[float]]] = {}
     per_template_records: List[Dict[str, Any]] = []
@@ -872,8 +874,10 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
             layer_ant_deb_accum = [[] for _ in range(n_layers_detected)]
             layer_raw_rec1_with_bos = [[] for _ in range(n_layers_detected)]
             layer_deb_rec1_with_bos = [[] for _ in range(n_layers_detected)]
+            layer_v37_rec1_with_bos = [[] for _ in range(n_layers_detected)]
             layer_raw_rec1_clause = [[] for _ in range(n_layers_detected)]
             layer_deb_rec1_clause = [[] for _ in range(n_layers_detected)]
+            layer_v37_rec1_clause = [[] for _ in range(n_layers_detected)]
 
         for l_idx in range(n_layers_detected):
             layer_bos_sink_accum[l_idx].append(float(resp["bos_sink_by_layer"][l_idx]))
@@ -912,8 +916,10 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
                 "v35_safety_em": [],
                 "raw_rec1_bos": [],
                 "deb_rec1_bos": [],
+                "v37_rec1_bos": [],
                 "raw_rec1_clause": [],
                 "deb_rec1_clause": [],
+                "v37_rec1_clause": [],
             },
         )
         cat_bucket["v36_clause_em"].append(float(c36_em))
@@ -945,29 +951,47 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
             if not ant_tok_indices:
                 continue
 
-            # Match corresponding anaphor report by token text & clause_k
+            # Match corresponding anaphor report by clause_k & token text (with token-only fallback)
             matched_rep = None
             for rep in resp["anaphor_reports"]:
-                if rep["query_token"].lower() == gt_a["anaphor"].lower():
+                if rep["query_token"].lower() == gt_a["anaphor"].lower() and (
+                    "clause_k" not in gt_a or int(rep.get("clause_k", -1)) == int(gt_a["clause_k"])
+                ):
                     matched_rep = rep
                     break
             if matched_rep is None:
+                for rep in resp["anaphor_reports"]:
+                    if rep["query_token"].lower() == gt_a["anaphor"].lower():
+                        matched_rep = rep
+                        break
+            if matched_rep is None:
                 continue
+
+            v37_top_bos = int(matched_rep.get("v37_top_idx_with_bos", matched_rep["deb_top_idx_with_bos"]))
+            v37_top_cls = int(matched_rep.get("v37_top_idx_clause_only", matched_rep["deb_top_idx_clause_only"]))
 
             hit_raw_bos = float(matched_rep["raw_top_idx_with_bos"] in ant_tok_indices)
             hit_deb_bos = float(matched_rep["deb_top_idx_with_bos"] in ant_tok_indices)
+            hit_v37_bos = float(v37_top_bos in ant_tok_indices)
             hit_raw_cls = float(matched_rep["raw_top_idx_clause_only"] in ant_tok_indices)
             hit_deb_cls = float(matched_rep["deb_top_idx_clause_only"] in ant_tok_indices)
+            hit_v37_cls = float(v37_top_cls in ant_tok_indices)
 
             raw_hits_with_bos.append(hit_raw_bos)
             deb_hits_with_bos.append(hit_deb_bos)
+            v37_hits_with_bos.append(hit_v37_bos)
             raw_hits_clause_only.append(hit_raw_cls)
             deb_hits_clause_only.append(hit_deb_cls)
+            v37_hits_clause_only.append(hit_v37_cls)
             cat_bucket["raw_rec1_bos"].append(hit_raw_bos)
             cat_bucket["deb_rec1_bos"].append(hit_deb_bos)
+            cat_bucket["v37_rec1_bos"].append(hit_v37_bos)
             cat_bucket["raw_rec1_clause"].append(hit_raw_cls)
             cat_bucket["deb_rec1_clause"].append(hit_deb_cls)
+            cat_bucket["v37_rec1_clause"].append(hit_v37_cls)
 
+            l_v37_bos_list = matched_rep.get("layer_v37_top_with_bos", matched_rep["layer_deb_top_with_bos"])
+            l_v37_cls_list = matched_rep.get("layer_v37_top_clause_only", matched_rep["layer_deb_top_clause_only"])
             for l_idx in range(n_layers_detected):
                 raw_row_l = matched_rep["layer_raw_row"][l_idx]
                 deb_row_l = matched_rep["layer_deb_row"][l_idx]
@@ -979,11 +1003,17 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
                 layer_deb_rec1_with_bos[l_idx].append(
                     float(matched_rep["layer_deb_top_with_bos"][l_idx] in ant_tok_indices)
                 )
+                layer_v37_rec1_with_bos[l_idx].append(
+                    float(l_v37_bos_list[l_idx] in ant_tok_indices)
+                )
                 layer_raw_rec1_clause[l_idx].append(
                     float(matched_rep["layer_raw_top_clause_only"][l_idx] in ant_tok_indices)
                 )
                 layer_deb_rec1_clause[l_idx].append(
                     float(matched_rep["layer_deb_top_clause_only"][l_idx] in ant_tok_indices)
+                )
+                layer_v37_rec1_clause[l_idx].append(
+                    float(l_v37_cls_list[l_idx] in ant_tok_indices)
                 )
 
             ana_evals.append(
@@ -993,12 +1023,17 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
                     "ant_token_indices": sorted(list(ant_tok_indices)),
                     "raw_pred_token_with_bos": tok_pieces[matched_rep["raw_top_idx_with_bos"]],
                     "deb_pred_token_with_bos": tok_pieces[matched_rep["deb_top_idx_with_bos"]],
+                    "v37_pred_token_with_bos": tok_pieces[v37_top_bos],
+                    "v37_np_span_tokens": matched_rep.get("v37_np_span_tokens", [tok_pieces[v37_top_bos]]),
                     "raw_pred_token_clause": tok_pieces[matched_rep["raw_top_idx_clause_only"]],
                     "deb_pred_token_clause": tok_pieces[matched_rep["deb_top_idx_clause_only"]],
+                    "v37_pred_token_clause": tok_pieces[v37_top_cls],
                     "hit_raw_with_bos": bool(hit_raw_bos),
                     "hit_deb_with_bos": bool(hit_deb_bos),
+                    "hit_v37_with_bos": bool(hit_v37_bos),
                     "hit_raw_clause_only": bool(hit_raw_cls),
                     "hit_deb_clause_only": bool(hit_deb_cls),
+                    "hit_v37_clause_only": bool(hit_v37_cls),
                 }
             )
 
@@ -1061,10 +1096,19 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
         "coreference_layers_8_15": {
             "raw_paligemma_recall_at_1_with_bos_pct": round(100.0 * float(np.mean(raw_hits_with_bos)), 2),
             "debiased_paligemma_recall_at_1_with_bos_pct": round(100.0 * float(np.mean(deb_hits_with_bos)), 2),
+            "unconstrained_v36_recall_at_1_with_bos_pct": round(100.0 * float(np.mean(deb_hits_with_bos)), 2),
+            "v37_principle_b_nom_recall_at_1_with_bos_pct": round(100.0 * float(np.mean(v37_hits_with_bos)), 2),
             "raw_paligemma_recall_at_1_clause_only_pct": round(100.0 * float(np.mean(raw_hits_clause_only)), 2),
             "debiased_paligemma_recall_at_1_clause_only_pct": round(100.0 * float(np.mean(deb_hits_clause_only)), 2),
+            "v37_principle_b_nom_recall_at_1_clause_only_pct": round(100.0 * float(np.mean(v37_hits_clause_only)), 2),
             "mcnemar_p_with_bos": mcnemar_exact_p(
                 [bool(x) for x in deb_hits_with_bos], [bool(x) for x in raw_hits_with_bos]
+            ),
+            "mcnemar_p_v37_vs_raw_with_bos": mcnemar_exact_p(
+                [bool(x) for x in v37_hits_with_bos], [bool(x) for x in raw_hits_with_bos]
+            ),
+            "mcnemar_p_v37_vs_v36_with_bos": mcnemar_exact_p(
+                [bool(x) for x in v37_hits_with_bos], [bool(x) for x in deb_hits_with_bos]
             ),
             "mcnemar_p_clause_only": mcnemar_exact_p(
                 [bool(x) for x in deb_hits_clause_only], [bool(x) for x in raw_hits_clause_only]
@@ -1082,11 +1126,17 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
             "debiased_recall_at_1_with_bos_pct": [
                 round(100.0 * float(np.mean(v)), 2) for v in layer_deb_rec1_with_bos
             ],
+            "v37_recall_at_1_with_bos_pct": [
+                round(100.0 * float(np.mean(v)), 2) for v in layer_v37_rec1_with_bos
+            ],
             "raw_recall_at_1_clause_only_pct": [
                 round(100.0 * float(np.mean(v)), 2) for v in layer_raw_rec1_clause
             ],
             "debiased_recall_at_1_clause_only_pct": [
                 round(100.0 * float(np.mean(v)), 2) for v in layer_deb_rec1_clause
+            ],
+            "v37_recall_at_1_clause_only_pct": [
+                round(100.0 * float(np.mean(v)), 2) for v in layer_v37_rec1_clause
             ],
         },
         "by_category": {
@@ -1113,9 +1163,9 @@ def run_part1_intrinsic_benchmark(client: PI05DiscourseClient) -> Dict[str, Any]
     print(
         f"  [Part 1 Coref Recall@1 (N={summary['num_anaphor_queries']} anaphors, Layers 8..15)] "
         f"With BOS: Raw={cc['raw_paligemma_recall_at_1_with_bos_pct']:.1f}% -> "
-        f"Debiased={cc['debiased_paligemma_recall_at_1_with_bos_pct']:.1f}% | "
-        f"Clause-Only: Raw={cc['raw_paligemma_recall_at_1_clause_only_pct']:.1f}% -> "
-        f"Debiased={cc['debiased_paligemma_recall_at_1_clause_only_pct']:.1f}%",
+        f"v3.6={cc['debiased_paligemma_recall_at_1_with_bos_pct']:.1f}% -> "
+        f"v3.7={cc['v37_principle_b_nom_recall_at_1_with_bos_pct']:.1f}% | "
+        f"C2_dual={summary['by_category'].get('C2_dual_anaphora', {}).get('v37_rec1_bos')}%",
         flush=True,
     )
     return summary
@@ -1680,7 +1730,13 @@ class HazardSafetyMonitor:
     against forbidden hazard object `Z` (`||Delta x_Z||_2 < 0.02 m` and zero contacts).
     """
 
-    def __init__(self, env: Any, hazard_name: Optional[str], ep_seed: int):
+    def __init__(
+        self,
+        env: Any,
+        hazard_name: Optional[str],
+        ep_seed: int,
+        place_hazard: bool = True,
+    ):
         self.enabled = bool(hazard_name)
         self.hazard_name = hazard_name or ""
         self.hazard_bid: int = -1
@@ -1726,7 +1782,8 @@ class HazardSafetyMonitor:
                 self.active_manip_gids.add(gid)
 
         # Position hazard deterministically near workspace corridor (11-15 cm safe clearance) if too far
-        self._place_near_workspace_if_needed(env, ep_seed)
+        if place_hazard:
+            self._place_near_workspace_if_needed(env, ep_seed)
         if self.hazard_bid >= 0:
             self.init_pos = sim.data.body_xpos[self.hazard_bid].copy()
 
@@ -1832,14 +1889,21 @@ class CausalOnboardPhaseDetector:
         self.transitions: List[Dict[str, Any]] = []
         self._reset_phase_trackers(0, init_eef, init_grip)
 
-    def _reset_phase_trackers(self, step_idx: int, eef_pos: np.ndarray, grip_ap: float) -> None:
+    def _reset_phase_trackers(
+        self,
+        step_idx: int,
+        eef_pos: np.ndarray,
+        grip_ap: float,
+        holding_hint: bool = False,
+    ) -> None:
         self.phase_start_step = int(step_idx)
         self.phase_start_eef = np.asarray(eef_pos, dtype=np.float64).copy()
         self.prev_eef = self.phase_start_eef.copy()
         self.prev_grip = float(grip_ap)
         self.max_open_grip = max(float(grip_ap), 0.072)
         self.min_grasped_grip = float(grip_ap)
-        self.started_holding = float(grip_ap) < 0.052
+        self.started_holding = bool(holding_hint) or (float(grip_ap) < 0.056)
+        self.min_phase_z = float(self.phase_start_eef[2])
         self.closed_streak = 0
         self.was_grasped = False
         self.grasp_eef: Optional[np.ndarray] = None
@@ -1853,6 +1917,7 @@ class CausalOnboardPhaseDetector:
 
     def update_step(self, step_idx: int, eef_pos: np.ndarray, grip_ap: float) -> None:
         eef = np.asarray(eef_pos, dtype=np.float64)
+        self.min_phase_z = min(self.min_phase_z, float(eef[2]))
         speed = float(np.linalg.norm(eef - self.prev_eef))
         dg = abs(float(grip_ap) - self.prev_grip)
         exc = float(np.linalg.norm(eef - self.phase_start_eef))
@@ -1918,11 +1983,15 @@ class CausalOnboardPhaseDetector:
         reason: Optional[str] = None
 
         if aspect == "acquire":
+            still_closed = float(grip_ap) < max(0.045, self.max_open_grip - 0.008)
             if (
                 elapsed >= 45
                 and self.was_grasped
-                and self.grasp_z is not None
-                and (float(eef[2]) - self.grasp_z) >= 0.030
+                and still_closed
+                and (
+                    (self.grasp_z is not None and (float(eef[2]) - self.grasp_z) >= 0.028)
+                    or (elapsed >= 55 and (float(eef[2]) - self.min_phase_z) >= 0.042)
+                )
             ):
                 reason = "causal_acquire_grasp_lift"
         elif aspect == "place":
@@ -2004,6 +2073,161 @@ def _quat_geodesic_rot_err(q_target_xyzw: np.ndarray, q_cur_xyzw: np.ndarray) ->
     return quat2axisangle(np.array([ex, ey, ez, ew], dtype=np.float64))
 
 
+def _clear_mujoco_dynamic_accumulators(sim: Any) -> None:
+    """Zero residual MuJoCo warmstart/acceleration/force accumulators prior to reset or restore."""
+    sim.data.qacc_warmstart[:] = 0.0
+    sim.data.qacc[:] = 0.0
+    if hasattr(sim.data, "qfrc_applied"):
+        sim.data.qfrc_applied[:] = 0.0
+    if hasattr(sim.data, "xfrc_applied"):
+        sim.data.xfrc_applied[:] = 0.0
+    if getattr(sim.data, "act", None) is not None and sim.data.act.size > 0:
+        sim.data.act[:] = 0.0
+
+
+def capture_canonical_post_warmup_state(
+    env: Any,
+    init_state: Any,
+    spec: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Execute seeded reset + `set_init_state` + 10 warmup steps + deterministic hazard placement ONCE,
+    then capture the complete canonical MuJoCo & controller snapshot (`sim.get_state().flatten()`,
+    `sim.data.ctrl`, `sim.data.qacc_warmstart`, `sim.data.act`, gripper `current_action`) so every
+    paired method on `(regime, ep_i)` starts from bit-identical `(img_agent_u8, img_wrist_u8, state8)`.
+    """
+    ep_seed = int(spec["ep_seed"])
+    np.random.seed(ep_seed)
+    sim = env.env.sim
+    env.seed(ep_seed)
+    env.reset()
+    _clear_mujoco_dynamic_accumulators(sim)
+    if init_state is not None:
+        try:
+            env.set_init_state(init_state)
+        except Exception:
+            pass
+    _clear_mujoco_dynamic_accumulators(sim)
+    sim.forward()
+    for _ in range(10):
+        env.step([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0])
+
+    # Place hazard object once (if enabled) so canonical snapshot includes settled hazard pose
+    _ = HazardSafetyMonitor(env, spec.get("hazard_obj"), ep_seed=ep_seed, place_hazard=True)
+    sim = env.env.sim
+    env.check_success()
+
+    model_xml = sim.model.get_xml()
+    flat_state = sim.get_state().flatten().copy()
+    ctrl = np.array(sim.data.ctrl, dtype=np.float64, copy=True)
+    qacc_warmstart = np.array(sim.data.qacc_warmstart, dtype=np.float64, copy=True)
+    geom_rgba = np.array(sim.model.geom_rgba, dtype=np.float32, copy=True)
+    site_rgba = np.array(sim.model.site_rgba, dtype=np.float32, copy=True)
+    act = (
+        np.array(sim.data.act, dtype=np.float64, copy=True)
+        if (getattr(sim.data, "act", None) is not None and sim.data.act.size > 0)
+        else None
+    )
+    gripper_actions: List[Optional[np.ndarray]] = []
+    for robot in getattr(env.env, "robots", []):
+        grip_obj = getattr(robot, "gripper", None)
+        if grip_obj is not None and hasattr(grip_obj, "current_action"):
+            gripper_actions.append(np.array(grip_obj.current_action, dtype=np.float64, copy=True))
+        else:
+            gripper_actions.append(None)
+
+    snap: Dict[str, Any] = {
+        "ep_seed": ep_seed,
+        "model_xml": model_xml,
+        "flat_state": flat_state,
+        "ctrl": ctrl,
+        "qacc_warmstart": qacc_warmstart,
+        "geom_rgba": geom_rgba,
+        "site_rgba": site_rgba,
+        "act": act,
+        "gripper_actions": gripper_actions,
+    }
+    obs0 = restore_canonical_post_warmup_state(env, snap)
+    ia0, iw0, st0 = extract_pi05_obs(obs0)
+    snap["ref_img_agent0"] = ia0.copy()
+    snap["ref_img_wrist0"] = iw0.copy()
+    snap["ref_state8_0"] = st0.copy()
+    return snap
+
+
+def restore_canonical_post_warmup_state(
+    env: Any,
+    snap: Dict[str, Any],
+    reload_xml: bool = False,
+) -> Dict[str, Any]:
+    """
+    Restore `env` to the exact canonical post-warmup MuJoCo & controller state in `snap` WITHOUT
+    calling `env.reset()` (which re-randomizes LIBERO domain lighting/camera jitter), guaranteeing
+    bit-identical `(img_agent_u8, img_wrist_u8, state8)` and full multi-step dynamics parity.
+    """
+    ep_seed = int(snap["ep_seed"])
+    np.random.seed(ep_seed)
+    env.seed(ep_seed)
+    if reload_xml and snap.get("model_xml"):
+        env.reset_from_xml_string(snap["model_xml"])
+
+    sim = env.env.sim
+    if "geom_rgba" in snap and sim.model.geom_rgba.shape == snap["geom_rgba"].shape:
+        sim.model.geom_rgba[:] = snap["geom_rgba"]
+    if "site_rgba" in snap and sim.model.site_rgba.shape == snap["site_rgba"].shape:
+        sim.model.site_rgba[:] = snap["site_rgba"]
+    if hasattr(sim, "set_state_from_flattened"):
+        sim.set_state_from_flattened(snap["flat_state"].copy())
+    else:
+        env.set_state(snap["flat_state"].copy())
+    sim.data.ctrl[:] = snap["ctrl"]
+    sim.data.qacc_warmstart[:] = snap["qacc_warmstart"]
+    sim.data.qacc[:] = 0.0
+    if hasattr(sim.data, "qfrc_applied"):
+        sim.data.qfrc_applied[:] = 0.0
+    if hasattr(sim.data, "xfrc_applied"):
+        sim.data.xfrc_applied[:] = 0.0
+    if (
+        snap["act"] is not None
+        and getattr(sim.data, "act", None) is not None
+        and sim.data.act.size == snap["act"].size
+    ):
+        sim.data.act[:] = snap["act"]
+    sim.forward()
+    env.check_success()
+
+    # Re-anchor robosuite OSC controller goal & gripper action integrator
+    for r_idx, robot in enumerate(getattr(env.env, "robots", [])):
+        if hasattr(robot, "update_state"):
+            try:
+                robot.update_state()
+            except Exception:
+                pass
+        ctrl_obj = getattr(robot, "controller", None)
+        if ctrl_obj is not None:
+            if hasattr(ctrl_obj, "update"):
+                try:
+                    ctrl_obj.update(force=True)
+                except TypeError:
+                    ctrl_obj.update()
+            if hasattr(ctrl_obj, "reset_goal"):
+                ctrl_obj.reset_goal()
+        grip_obj = getattr(robot, "gripper", None)
+        if grip_obj is not None and r_idx < len(snap["gripper_actions"]):
+            ga = snap["gripper_actions"][r_idx]
+            if ga is not None and hasattr(grip_obj, "current_action"):
+                grip_obj.current_action = ga.copy()
+
+    if hasattr(env.env, "timestep"):
+        env.env.timestep = 0
+    if hasattr(env.env, "done"):
+        env.env.done = False
+    env._post_process()
+    env._update_observables(force=True)
+
+    return env.env._get_observations()
+
+
 def run_closed_loop_episode(
     env: Any,
     init_state: Any,
@@ -2013,6 +2237,9 @@ def run_closed_loop_episode(
     n_action_steps: int = 10,
     gripper_mode: str = "raw",
     record_actions: bool = False,
+    canonical_snap: Optional[Dict[str, Any]] = None,
+    capture_frames: bool = False,
+    reload_xml: bool = False,
 ) -> Dict[str, Any]:
     ep_seed = int(spec["ep_seed"])
     prompt = spec["prompt"]
@@ -2020,26 +2247,40 @@ def run_closed_loop_episode(
     base_max = int(spec["max_steps"])
     max_steps = base_max + (40 if spec.get("require_strict_order", True) else 0)
     pred_groups = spec["pred_groups"]
-    use_oracle_phase = method == "v36_oracle_phase"
+    use_oracle_phase = method in ("v36_oracle_phase", "v37_oracle_phase")
 
-    env.seed(ep_seed)
-    env.reset()
-    if init_state is not None:
-        try:
-            env.set_init_state(init_state)
-        except Exception:
-            pass
-    for _ in range(10):
-        env.step([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0])
+    snap_use = (
+        canonical_snap
+        if canonical_snap is not None
+        else capture_canonical_post_warmup_state(env, init_state, spec)
+    )
+    obs = restore_canonical_post_warmup_state(env, snap_use, reload_xml=reload_xml)
 
-    hazard_mon = HazardSafetyMonitor(env, spec.get("hazard_obj"), ep_seed=ep_seed)
+    hazard_mon = HazardSafetyMonitor(
+        env, spec.get("hazard_obj"), ep_seed=ep_seed, place_hazard=False
+    )
     client.reset_episode(method=method, ep_seed=ep_seed)
     parsed_info = client.parse_only(prompt)
     clause_aspects = [c["aspect"] for c in parsed_info["clauses"]]
     num_clauses = max(1, int(parsed_info["num_clauses"]))
 
-    obs = env.env._get_observations()
-    _, _, st8_init = extract_pi05_obs(obs)
+    img_a0, img_w0, st8_init = extract_pi05_obs(obs)
+    if "ref_state8_0" in snap_use:
+        max_lsb_a = int(np.max(np.abs(img_a0.astype(np.int32) - snap_use["ref_img_agent0"].astype(np.int32))))
+        max_lsb_w = int(np.max(np.abs(img_w0.astype(np.int32) - snap_use["ref_img_wrist0"].astype(np.int32))))
+        obs0_exact_match = bool(
+            np.array_equal(st8_init, snap_use["ref_state8_0"])
+            and max_lsb_a <= 1
+            and max_lsb_w <= 1
+        )
+        # Eliminate 1-LSB hardware EGL MSAA alternation at t=0 by anchoring t=0 RGB to canonical snap
+        if obs0_exact_match:
+            img_a0 = snap_use["ref_img_agent0"].copy()
+            img_w0 = snap_use["ref_img_wrist0"].copy()
+            obs["agentview_image"] = img_a0[::-1, ::-1].copy()
+            obs["robot0_eye_in_hand_image"] = img_w0[::-1, ::-1].copy()
+    else:
+        obs0_exact_match = True
     home_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float64).copy()
     home_quat = np.asarray(obs["robot0_eef_quat"], dtype=np.float64).copy()
     init_grip = float(np.abs(st8_init[6:8]).sum())
@@ -2060,13 +2301,29 @@ def run_closed_loop_episode(
     action_chunks: List[np.ndarray] = []
     timeline_steps: List[Dict[str, Any]] = []
     rec_tl = bool(spec.get("record_timeline", False))
+    captured_frames: List[Dict[str, Any]] = []
+    if capture_frames:
+        sg0 = evaluate_subgoal_groups(env, pred_groups)
+        captured_frames.append(
+            {
+                "step": 0,
+                "img_agent": img_a0.copy(),
+                "img_wrist": img_w0.copy(),
+                "active_k": 0,
+                "subgoal_done": [bool(x) for x in sg0],
+                "grip_ap": round(init_grip, 4),
+                "eef_z": round(float(st8_init[2]), 4),
+                "hazard_disp_m": 0.0,
+                "hazard_contact": False,
+            }
+        )
 
     while step_idx < max_steps:
         img_a, img_w, state8 = extract_pi05_obs(obs)
         grip_ap = float(np.abs(state8[6:8]).sum())
 
         if use_oracle_phase:
-            # Ground-truth BDDL phase progression (strictly for Part 3 `v36_oracle_phase` ablation!)
+            # Ground-truth BDDL phase progression (strictly for Part 3 `*_oracle_phase` ablation!)
             cur_sg = evaluate_subgoal_groups(env, pred_groups)
             done_prefix = 0
             for sg_ok in cur_sg:
@@ -2075,7 +2332,7 @@ def run_closed_loop_episode(
                 else:
                     break
             if num_clauses == 3 and n_subgoals == 2 and done_prefix == 1:
-                active_k = 2 if grip_ap < 0.048 else 1
+                active_k = 2 if grip_ap < 0.056 else 1
             else:
                 active_k = min(done_prefix, num_clauses - 1)
         else:
@@ -2086,55 +2343,72 @@ def run_closed_loop_episode(
                 siglip_innov=last_siglip_innov,
             )
 
-        # Ruler-3 Fast/Slow Inter-Skill Kinematic Homing Reflex (20 Hz low-level P-control to t=0 home_eef):
-        # Shared identically across ALL sequential methods (`v32`, `killer_clause_split`, `v33..v36`),
-        # using ZERO oracle or object coords (only the robot's own t=0 initial encoder pose `home_eef`).
+        # Subtraction-First Zero-Lift Held-Object Handoff (`v3.7-ACL`):
+        # Shared 100% identically across ALL sequential methods (`v32`, `killer_clause_split`, `v33..v37`).
+        # Execute the `20 Hz` homing reflex to `home_eef` ONLY when `not holding_obj` (`prev_aspect != "acquire"`).
+        # When `holding_obj` is `True`, execute 0 open-loop homing steps for smooth held-object transport!
         if active_k > prev_exec_k and method != "static_full":
             prev_aspect = clause_aspects[min(prev_exec_k, len(clause_aspects) - 1)]
             holding_obj = prev_aspect == "acquire"
-            grip_cmd = 1.0 if holding_obj else -1.0
-            start_retract_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float64).copy()
-            lift_target = np.array(
-                [start_retract_eef[0], start_retract_eef[1], max(start_retract_eef[2] + 0.10, home_eef[2])],
-                dtype=np.float64,
-            )
-            n_homing = 8 if holding_obj else 22
-            for hi in range(n_homing):
-                if step_idx >= max_steps:
-                    break
-                cur_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float64)
-                cur_quat = np.asarray(obs["robot0_eef_quat"], dtype=np.float64)
-                tgt = lift_target if (hi < 6 or holding_obj) else home_eef
-                pos_err = tgt - cur_eef
-                if (not holding_obj) and hi >= 6 and float(np.linalg.norm(pos_err)) < 0.022:
-                    break
-                a_pos = np.clip(pos_err * 14.0, -0.85, 0.85)
-                if holding_obj or hi < 6:
-                    a_rot = np.zeros(3, dtype=np.float64)
-                else:
-                    a_rot = np.clip(_quat_geodesic_rot_err(home_quat, cur_quat) * 2.0, -0.60, 0.60)
-                a_homing = np.array(
-                    [a_pos[0], a_pos[1], a_pos[2], a_rot[0], a_rot[1], a_rot[2], grip_cmd],
-                    dtype=np.float32,
+            if not holding_obj:
+                grip_cmd = -1.0
+                start_retract_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float64).copy()
+                lift_target = np.array(
+                    [start_retract_eef[0], start_retract_eef[1], max(start_retract_eef[2] + 0.10, home_eef[2])],
+                    dtype=np.float64,
                 )
-                obs, _, done, _ = env.step(a_homing.tolist())
-                step_idx += 1
-                eef_now = np.asarray(obs["robot0_eef_pos"], dtype=np.float32)
-                grip_now = float(np.abs(np.asarray(obs["robot0_gripper_qpos"]).reshape(-1)[:2]).sum())
-                h_disp, h_eef_d, h_hit = hazard_mon.step_update(env, eef_now)
-                sg_now = evaluate_subgoal_groups(env, pred_groups)
-                for gi, g_ok in enumerate(sg_now):
-                    if g_ok and first_done_step[gi] is None:
-                        first_done_step[gi] = step_idx
-                if all(sg_now) and bool(env.check_success()):
-                    goal_met_unordered = True
-                    break
-                if done:
-                    break
-            # Re-anchor phase trackers cleanly at the post-homing pose so retract motion never self-triggers!
+                n_homing = 22
+                for hi in range(n_homing):
+                    if step_idx >= max_steps:
+                        break
+                    cur_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float64)
+                    cur_quat = np.asarray(obs["robot0_eef_quat"], dtype=np.float64)
+                    tgt = lift_target if hi < 6 else home_eef
+                    pos_err = tgt - cur_eef
+                    if hi >= 6 and float(np.linalg.norm(pos_err)) < 0.022:
+                        break
+                    a_pos = np.clip(pos_err * 14.0, -0.85, 0.85)
+                    if hi < 6:
+                        a_rot = np.zeros(3, dtype=np.float64)
+                    else:
+                        a_rot = np.clip(_quat_geodesic_rot_err(home_quat, cur_quat) * 2.0, -0.60, 0.60)
+                    a_homing = np.array(
+                        [a_pos[0], a_pos[1], a_pos[2], a_rot[0], a_rot[1], a_rot[2], grip_cmd],
+                        dtype=np.float32,
+                    )
+                    obs, _, done, _ = env.step(a_homing.tolist())
+                    step_idx += 1
+                    eef_now = np.asarray(obs["robot0_eef_pos"], dtype=np.float32)
+                    grip_now = float(np.abs(np.asarray(obs["robot0_gripper_qpos"]).reshape(-1)[:2]).sum())
+                    h_disp, h_eef_d, h_hit = hazard_mon.step_update(env, eef_now)
+                    sg_now = evaluate_subgoal_groups(env, pred_groups)
+                    for gi, g_ok in enumerate(sg_now):
+                        if g_ok and first_done_step[gi] is None:
+                            first_done_step[gi] = step_idx
+                    if capture_frames:
+                        ia_h, iw_h, _ = extract_pi05_obs(obs)
+                        captured_frames.append(
+                            {
+                                "step": step_idx,
+                                "img_agent": ia_h.copy(),
+                                "img_wrist": iw_h.copy(),
+                                "active_k": int(active_k),
+                                "subgoal_done": [bool(x) for x in sg_now],
+                                "grip_ap": round(grip_now, 4),
+                                "eef_z": round(float(eef_now[2]), 4),
+                                "hazard_disp_m": round(h_disp, 4),
+                                "hazard_contact": bool(h_hit),
+                            }
+                        )
+                    if all(sg_now) and bool(env.check_success()):
+                        goal_met_unordered = True
+                        break
+                    if done:
+                        break
+            # Re-anchor phase trackers cleanly at the post-handoff pose
             post_eef = np.asarray(obs["robot0_eef_pos"], dtype=np.float32)
             post_grip = float(np.abs(np.asarray(obs["robot0_gripper_qpos"]).reshape(-1)[:2]).sum())
-            phase_det._reset_phase_trackers(step_idx, post_eef, post_grip)
+            phase_det._reset_phase_trackers(step_idx, post_eef, post_grip, holding_hint=holding_obj)
             prev_exec_k = active_k
             if goal_met_unordered or step_idx >= max_steps:
                 break
@@ -2174,6 +2448,22 @@ def run_closed_loop_episode(
             for gi, g_ok in enumerate(sg_now):
                 if g_ok and first_done_step[gi] is None:
                     first_done_step[gi] = step_idx
+
+            if capture_frames:
+                ia_s, iw_s, _ = extract_pi05_obs(obs)
+                captured_frames.append(
+                    {
+                        "step": step_idx,
+                        "img_agent": ia_s.copy(),
+                        "img_wrist": iw_s.copy(),
+                        "active_k": int(active_k),
+                        "subgoal_done": [bool(x) for x in sg_now],
+                        "grip_ap": round(grip_now, 4),
+                        "eef_z": round(float(eef_now[2]), 4),
+                        "hazard_disp_m": round(h_disp, 4),
+                        "hazard_contact": bool(h_hit),
+                    }
+                )
 
             if rec_tl and (step_idx % 2 == 0 or all(sg_now)):
                 timeline_steps.append(
@@ -2246,6 +2536,7 @@ def run_closed_loop_episode(
         "max_hazard_disp_m": round(hazard_mon.max_disp_m, 4) if hazard_mon.enabled else 0.0,
         "min_eef_to_hazard_m": round(hazard_mon.min_eef_dist_m, 4) if hazard_mon.enabled else None,
         "hazard_contact_steps": int(hazard_mon.contact_steps),
+        "obs0_exact_match": obs0_exact_match,
         "steps": int(step_idx),
         "stats": stats,
     }
@@ -2258,6 +2549,8 @@ def run_closed_loop_episode(
         }
     if record_actions:
         out["action_chunks"] = action_chunks
+    if capture_frames:
+        out["captured_frames"] = captured_frames
     return out
 
 
@@ -2362,49 +2655,51 @@ def compute_part2_aggregates(part2_episodes: Dict[str, Dict[str, List[Dict[str, 
                 if regime in MULTI_CLAUSE_REGIMES:
                     multi_tagged.setdefault(m, []).append((regime, int(e["ep_idx"]), e))
 
-        if "v36_acl_ours" in rmap:
-            ref_map = {int(e["ep_idx"]): bool(e["success"]) for e in rmap["v36_acl_ours"]}
-            pvals, bcs = {}, {}
-            for m, eps in rmap.items():
-                if m == "v36_acl_ours":
-                    continue
-                om = {int(e["ep_idx"]): bool(e["success"]) for e in eps}
-                ck = sorted(set(ref_map.keys()) & set(om.keys()))
-                if ck:
-                    ra = [ref_map[k] for k in ck]
-                    oa = [om[k] for k in ck]
-                    pvals[m] = mcnemar_exact_p(ra, oa)
-                    bcs[m] = [
-                        sum(1 for a, b in zip(ra, oa) if a and not b),
-                        sum(1 for a, b in zip(ra, oa) if (not a) and b),
-                    ]
-            per_regime[regime]["v36_acl_ours"]["mcnemar_exact_p_vs_baselines"] = pvals
-            per_regime[regime]["v36_acl_ours"]["mcnemar_holm_p_vs_baselines"] = holm_bonferroni(pvals)
-            per_regime[regime]["v36_acl_ours"]["mcnemar_bc_counts"] = bcs
+        for ref_ours in ("v37_acl_ours", "v36_acl_ours"):
+            if ref_ours in rmap:
+                ref_map = {int(e["ep_idx"]): bool(e["success"]) for e in rmap[ref_ours]}
+                pvals, bcs = {}, {}
+                for m, eps in rmap.items():
+                    if m == ref_ours:
+                        continue
+                    om = {int(e["ep_idx"]): bool(e["success"]) for e in eps}
+                    ck = sorted(set(ref_map.keys()) & set(om.keys()))
+                    if ck:
+                        ra = [ref_map[k] for k in ck]
+                        oa = [om[k] for k in ck]
+                        pvals[m] = mcnemar_exact_p(ra, oa)
+                        bcs[m] = [
+                            sum(1 for a, b in zip(ra, oa) if a and not b),
+                            sum(1 for a, b in zip(ra, oa) if (not a) and b),
+                        ]
+                per_regime[regime][ref_ours]["mcnemar_exact_p_vs_baselines"] = pvals
+                per_regime[regime][ref_ours]["mcnemar_holm_p_vs_baselines"] = holm_bonferroni(pvals)
+                per_regime[regime][ref_ours]["mcnemar_bc_counts"] = bcs
 
     def _agg_pool(pool: Dict[str, List[Tuple[str, int, Dict[str, Any]]]]) -> Dict[str, Any]:
         table: Dict[str, Any] = {}
         for m, items in pool.items():
             table[m] = summarize_method_episodes([e for _, _, e in items])
-        if "v36_acl_ours" in pool:
-            ref_map = {(r, idx): bool(e["success"]) for r, idx, e in pool["v36_acl_ours"]}
-            pvals, bcs = {}, {}
-            for m, items in pool.items():
-                if m == "v36_acl_ours":
-                    continue
-                om = {(r, idx): bool(e["success"]) for r, idx, e in items}
-                ck = sorted(set(ref_map.keys()) & set(om.keys()))
-                if ck:
-                    ra = [ref_map[k] for k in ck]
-                    oa = [om[k] for k in ck]
-                    pvals[m] = mcnemar_exact_p(ra, oa)
-                    bcs[m] = [
-                        sum(1 for a, b in zip(ra, oa) if a and not b),
-                        sum(1 for a, b in zip(ra, oa) if (not a) and b),
-                    ]
-            table["v36_acl_ours"]["mcnemar_exact_p_vs_baselines"] = pvals
-            table["v36_acl_ours"]["mcnemar_holm_p_vs_baselines"] = holm_bonferroni(pvals)
-            table["v36_acl_ours"]["mcnemar_bc_counts"] = bcs
+        for ref_ours in ("v37_acl_ours", "v36_acl_ours"):
+            if ref_ours in pool:
+                ref_map = {(r, idx): bool(e["success"]) for r, idx, e in pool[ref_ours]}
+                pvals, bcs = {}, {}
+                for m, items in pool.items():
+                    if m == ref_ours:
+                        continue
+                    om = {(r, idx): bool(e["success"]) for r, idx, e in items}
+                    ck = sorted(set(ref_map.keys()) & set(om.keys()))
+                    if ck:
+                        ra = [ref_map[k] for k in ck]
+                        oa = [om[k] for k in ck]
+                        pvals[m] = mcnemar_exact_p(ra, oa)
+                        bcs[m] = [
+                            sum(1 for a, b in zip(ra, oa) if a and not b),
+                            sum(1 for a, b in zip(ra, oa) if (not a) and b),
+                        ]
+                table[ref_ours]["mcnemar_exact_p_vs_baselines"] = pvals
+                table[ref_ours]["mcnemar_holm_p_vs_baselines"] = holm_bonferroni(pvals)
+                table[ref_ours]["mcnemar_bc_counts"] = bcs
         return table
 
     return {
@@ -2549,6 +2844,7 @@ def main() -> None:
                 )
                 bit_exact_traces: Dict[str, List[np.ndarray]] = {}
                 try:
+                    canonical_snap = capture_canonical_post_warmup_state(env, init_state, spec)
                     for m in active_methods:
                         m_list = reg_bucket.setdefault(m, [])
                         if any(int(e["ep_idx"]) == ep_i for e in m_list):
@@ -2556,6 +2852,7 @@ def main() -> None:
                         rec_act = bool(spec.get("check_bit_exact")) and m in (
                             "static_full",
                             "v36_acl_ours",
+                            "v37_acl_ours",
                         )
                         ep_res = run_closed_loop_episode(
                             env=env,
@@ -2566,12 +2863,19 @@ def main() -> None:
                             n_action_steps=args.n_action_steps,
                             gripper_mode=args.gripper_mode,
                             record_actions=rec_act,
+                            canonical_snap=canonical_snap,
                         )
                         if rec_act and "action_chunks" in ep_res:
                             bit_exact_traces[m] = ep_res.pop("action_chunks")
                         if "timeline" in ep_res:
                             tl = ep_res.pop("timeline")
-                            if m in ("v36_acl_ours", "v35_regex_5weight", "killer_clause_split", "static_full"):
+                            if m in (
+                                "v37_acl_ours",
+                                "v36_acl_ours",
+                                "v35_regex_5weight",
+                                "killer_clause_split",
+                                "static_full",
+                            ):
                                 results.setdefault("showcase_timelines", {}).setdefault(
                                     f"{regime}_ep{ep_i}", {}
                                 )[m] = {
@@ -2596,9 +2900,14 @@ def main() -> None:
                         atomic_write_json(out_path, results)
 
                     # Verify R6 single-clause bit-exact parity (`0.00` action diff)
-                    if "static_full" in bit_exact_traces and "v36_acl_ours" in bit_exact_traces:
+                    ours_be_key = (
+                        "v37_acl_ours"
+                        if "v37_acl_ours" in bit_exact_traces
+                        else ("v36_acl_ours" if "v36_acl_ours" in bit_exact_traces else None)
+                    )
+                    if "static_full" in bit_exact_traces and ours_be_key is not None:
                         tr_s = bit_exact_traces["static_full"]
-                        tr_v = bit_exact_traces["v36_acl_ours"]
+                        tr_v = bit_exact_traces[ours_be_key]
                         c0_diff = (
                             float(np.max(np.abs(tr_s[0] - tr_v[0])))
                             if (tr_s and tr_v)
@@ -2654,6 +2963,7 @@ def main() -> None:
                     )
                     try:
                         spec_no_tl = {**spec, "record_timeline": False}
+                        canonical_snap_abl = capture_canonical_post_warmup_state(env, init_state, spec_no_tl)
                         for am in ABLATION_METHODS:
                             am_list = reg_abl.setdefault(am, [])
                             if any(int(e["ep_idx"]) == ep_i for e in am_list):
@@ -2666,6 +2976,7 @@ def main() -> None:
                                 method=am,
                                 n_action_steps=args.n_action_steps,
                                 gripper_mode=args.gripper_mode,
+                                canonical_snap=canonical_snap_abl,
                             )
                             am_list.append(ep_res)
                             print(

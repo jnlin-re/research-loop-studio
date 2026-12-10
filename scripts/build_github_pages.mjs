@@ -397,14 +397,16 @@ async function main() {
   fs.rmSync(DOCS_DIR, { recursive: true, force: true });
   fs.mkdirSync(DOCS_FIGURES_DIR, { recursive: true });
 
-  // 1. Copy PNG figures from papers/figures/*.png -> docs/figures/*.png
+  // 1. Copy top-level PNG figures from papers/figures/*.png -> docs/figures/*.png (strictly non-recursive)
   const copiedFigures = [];
   if (fs.existsSync(FIGURES_SRC_DIR)) {
-    for (const entry of fs.readdirSync(FIGURES_SRC_DIR, { withFileTypes: true })) {
-      if (entry.isFile() && /\.png$/i.test(entry.name)) {
-        fs.copyFileSync(path.join(FIGURES_SRC_DIR, entry.name), path.join(DOCS_FIGURES_DIR, entry.name));
-        copiedFigures.push(`./figures/${entry.name}`);
-      }
+    const topEntries = fs
+      .readdirSync(FIGURES_SRC_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.png$/i.test(entry.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of topEntries) {
+      fs.copyFileSync(path.join(FIGURES_SRC_DIR, entry.name), path.join(DOCS_FIGURES_DIR, entry.name));
+      copiedFigures.push(`./figures/${entry.name}`);
     }
   }
 
@@ -502,8 +504,8 @@ async function main() {
   if (snapshotBytes > 2.5 * 1024 * 1024) {
     throw new Error(`static-snapshot.json exceeds 2.5 MB limit (${(snapshotBytes / 1024 / 1024).toFixed(2)} MB)`);
   }
-  if (totalBytes > 5 * 1024 * 1024) {
-    throw new Error(`docs/ directory exceeds 5 MB limit (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
+  if (totalBytes > 8 * 1024 * 1024) {
+    throw new Error(`docs/ directory exceeds 8.0 MB limit (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
   }
 
   const forbiddenCheckRe = /(?:[A-Za-z]:[\\/]+Users[\\/]|Users[\\/]+dell|\.t3[\\/]|\bsk-[A-Za-z0-9_-]{16,})/i;

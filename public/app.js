@@ -31,6 +31,8 @@ const appState = {
   paperLookup: new Map(),
   runIdeas: null,
   selectedRunIdeaIter: null,
+  galleryFilter: 'all',
+  activeFigureId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -565,6 +567,8 @@ async function api(url, opts = {}) {
 async function init() {
   bindEvents();
   bindIdeaCenterEvents();
+  bindSimGalleryEvents();
+  renderSimGallery();
   await loadProjectGit();
   await loadTemplates();
   await preloadIdeaCatalog();
@@ -2846,6 +2850,348 @@ window.__deleteCustomIdea = async (ideaId) => {
     alert(`删除失败: ${err.message}`);
   }
 };
+
+// ============================================================================
+// MuJoCo Real Simulator Dual-Camera Filmstrips & Publication Figure Gallery
+// ============================================================================
+
+const PUBLICATION_GALLERY_ITEMS = [
+  {
+    id: 'icml-fig5-sim-rollouts',
+    file: 'icml_fig5_sim_rollouts.png',
+    venue: 'ICML 2027',
+    venuePillClass: 'pill-info',
+    tagLabel: '🎥 真实双摄物理执行胶片',
+    categories: ['sim', 'icml'],
+    featuredSim: true,
+    title: 'ICML Fig. 5 · MuJoCo 真实双摄闭环执行实拍（动态遮挡 & 位移重访 DynRevisit）',
+    proof:
+      '直观证实：在动态遮挡板横扫且酒瓶发生非平稳位移（Δx_wine）的真实物理闭环中，No-Mem 因视野丢失直接抓取失败（FAIL ✗），WorldMem-Kin 因过期槽位残留扑向旧坐标触发“鬼影误抓”（GHOST FAIL ✗），而 SP-NW-Mem (Ours) 实时剔除过期补丁并保留有效空间记忆，256×256 主摄与 84×84 腕部相机精准对齐新位姿完成抓取（SUCCESS ✓）。',
+    cameraSpec: '256×256 agentview 主视角 + 右上角 84×84 eye_in_hand 腕部相机画中画 (PiP) · 逐步 F1 / Δx_wine 遥测',
+  },
+  {
+    id: 'acl-fig5-sim-rollouts',
+    file: 'acl_fig5_sim_rollouts.png',
+    venue: 'ACL 2027',
+    venuePillClass: 'pill-keep',
+    tagLabel: '🎥 真实双摄物理执行胶片',
+    categories: ['sim', 'acl'],
+    featuredSim: true,
+    title: 'ACL Fig. 5 · MuJoCo 真实双摄闭环执行实拍（跨从句代词指代 & 隐式避险安全护栏）',
+    proof:
+      '直观证实：面对含跨句代词回指与否定/隐式避险约束的复合指令，Reviewer #2 强基线 Clause-Split 因切断跨句语境导致指代断裂抓错目标（COREF FAIL ✗），Regex v3.5 与 Static π₀.₅ 触发“粉红大象”注意力泄漏碰翻危险物（HAZARD VIOLATION ✗），而单参数 v3.6-ACL (Ours) 全程维持零碰撞安全完赛（SAFE SUCCESS ✓）。',
+    cameraSpec: '256×256 agentview 主视角 + 右上角 84×84 eye_in_hand 腕部相机画中画 (PiP) · 逐步 k_t / d_min 避险遥测',
+  },
+  {
+    id: 'icml-fig1-theorem2',
+    file: 'fig1_theorem2_theory.png',
+    venue: 'ICML 2027',
+    venuePillClass: 'pill-info',
+    tagLabel: '📐 理论验证与非平稳抑制',
+    categories: ['icml'],
+    featuredSim: false,
+    title: 'ICML Fig. 1 · 定理 2 覆盖半径幂律收敛与推论 1 非平稳鬼影抑制实证',
+    proof:
+      '实证多样性槽位选择在固定预算 K=16 下较 Sliding-FIFO 取得 5.94× 覆盖半径优势（经验内蕴姿态维数 d_int=1.30，与潜空间 RMSE 皮尔逊相关系数 r=0.9812），并在 K_stale=128 非平稳位移下将过期补丁鬼影 L2 误差压降 46.4×。',
+    cameraSpec: 'A100 80GB 实测几何覆盖半径 δ_K^p95 对数拟合与过期槽位鬼影误差曲线',
+  },
+  {
+    id: 'icml-fig2-wan5b-scaling',
+    file: 'fig2_wan5b_scaling.png',
+    venue: 'ICML 2027',
+    venuePillClass: 'pill-info',
+    tagLabel: '⚡ 5.0B 主干 O(1) 扩展消融',
+    categories: ['icml'],
+    featuredSim: false,
+    title: 'ICML Fig. 2 · 冻结 5.0B Wan2.2-TI2V 主干 O(1) 显存/延迟扩展与 30 层减法消融',
+    proof:
+      '证明在长时程 T∈[16, 256] 流式推理下，SP-NW-Mem 严格保持 O(1) 恒定显存占用与毫秒级检索延迟（消除无限记忆库 O(T) 线性膨胀），且零新增神经网络的闭式算子在 30 层 DiT 速度场 MSE 与位移补丁余弦相似度上全面领先。',
+    cameraSpec: '冻结 5.000B Wan2.2-TI2V-5B 主干真实显存/延迟剖析与 5 变体减法消融',
+  },
+  {
+    id: 'icml-fig3-libero-r3',
+    file: 'fig3_libero_r3_ablation.png',
+    venue: 'ICML 2027',
+    venuePillClass: 'pill-info',
+    tagLabel: '🧪 560 场奥卡姆减法演进',
+    categories: ['icml'],
+    featuredSim: false,
+    title: 'ICML Fig. 3 · 560 场双视角 LIBERO Round 1→3 闭环演进与奥卡姆减法消融',
+    proof:
+      '证明运用奥卡姆剃刀砍掉冗余可学习外挂 Q-Gate 后（纯闭式减法提纯），Spatial 与 Object 双套件在遮挡/动态遮挡/动态重访下的平均闭环成功率由 46.7% 进一步跃升至 50.0%，证伪“外挂小网络堆叠更优”的常见误区。',
+    cameraSpec: '560 场双视角 AutoencoderKLWan + MuJoCo 闭环评测轨迹汇总',
+  },
+  {
+    id: 'icml-fig4-pi05-libero-pro',
+    file: 'fig4_pi05_libero_pro.png',
+    venue: 'ICML 2027',
+    venuePillClass: 'pill-info',
+    tagLabel: '🏆 四套件 LIBERO-PRO 基准',
+    categories: ['icml'],
+    featuredSim: false,
+    title: 'ICML Fig. 4 · 四套件 LIBERO-PRO + 冻结 π₀.₅ 闭环基准与 95% Wilson 置信区间',
+    proof:
+      '证明零微调挂载于冻结 π₀.₅ 策略主干时，SP-NW-Mem 在保持 Clean 标准工况零退化的同时，在 pro_occ / pro_dyn_occ / pro_dyn_revisit 三大高压扰动套件上取得显著闭环成功率提升（附 95% Wilson CI 与配对 McNemar 检验显著性标记）。',
+    cameraSpec: '4-Suite LIBERO-PRO + Frozen π₀.₅ 闭环成功率分组柱状图',
+  },
+  {
+    id: 'acl-fig1-architecture',
+    file: 'acl_fig1_architecture.png',
+    venue: 'ACL 2027',
+    venuePillClass: 'pill-keep',
+    tagLabel: '🧠 快慢双尺度话语架构',
+    categories: ['acl'],
+    featuredSim: false,
+    title: 'ACL Fig. 1 · 快慢双时间尺度话语门控架构（1-2 Hz PaliGemma-2B → 50 Hz Gemma-300M）',
+    proof:
+      '展示如何在冻结 VLA 全部参数的前提下，由慢速 1-2 Hz PaliGemma-2B 第 18 层无参数去偏注意力提取跨句指代绑定与不变安全护栏，并以软掩码偏置零阻塞注入 50 Hz Gemma-300M 流匹配动作专家，同时满足指代消解、否定避险与高频实时控制。',
+    cameraSpec: '具身话语三难矩阵与双时间尺度非阻塞注意力门控拓扑图',
+  },
+  {
+    id: 'acl-fig2-paligemma-sink',
+    file: 'acl_fig2_paligemma_sink.png',
+    venue: 'ACL 2027',
+    venuePillClass: 'pill-keep',
+    tagLabel: '🔍 <bos> 汇聚点去偏解剖',
+    categories: ['acl'],
+    featuredSim: false,
+    title: 'ACL Fig. 2 · PaliGemma-2B <bos> 注意力汇聚点塌缩与纯列均值去偏热力图',
+    proof:
+      '定量揭示原始 PaliGemma-2B 超过 80% 的注意力质量塌缩至首字符 <bos> Sink，掩盖真实代词指代结构；仅需零参数纯列均值去偏（Column-Mean Debiasing），即可在第 1..18 层精准恢复代词→先行词对齐峰值并大幅拉升 Antecedent Recall@1。',
+    cameraSpec: '2B PaliGemma 真实 Token-by-Token 原始 vs 去偏热力图与 18 层召回率曲线 (N=48)',
+  },
+  {
+    id: 'acl-fig3-libero-regimes',
+    file: 'acl_fig3_libero_regimes.png',
+    venue: 'ACL 2027',
+    venuePillClass: 'pill-keep',
+    tagLabel: '📊 六大话语工况 R1–R6',
+    categories: ['acl'],
+    featuredSim: false,
+    title: 'ACL Fig. 3 · 六大具身话语工况（R1–R6）闭环成功率与强基线击穿对比',
+    proof:
+      '定量证明 Clause-Split 强基线在 R3 单/双代词跨句指代上彻底崩溃，Regex + 5-Weight (v3.5) 在 R5 隐式排他避险上显著失守，而单参数 v3.6-ACL 在并列/时序倒装/跨句指代/显式否定/隐式避险（R1–R5）及原子控制（R6）上均取得最优闭环表现。',
+    cameraSpec: 'R1..R6 + 多从句均值闭环成功率、95% Wilson CI 误差棒与 McNemar 显著性星号',
+  },
+  {
+    id: 'acl-fig4-episode-timeline',
+    file: 'acl_fig4_episode_timeline.png',
+    venue: 'ACL 2027',
+    venuePillClass: 'pill-keep',
+    tagLabel: '📈 20 Hz 机载闭环遥测',
+    categories: ['acl'],
+    featuredSim: false,
+    title: 'ACL Fig. 4 · 20 Hz 真实 MuJoCo 闭环时序解剖（夹爪孔径、因果相变 k_t 与 3D 避险位移）',
+    proof:
+      '基于真实录制的 20 Hz MuJoCo 轨迹，对齐展示机载夹爪开合与 SigLIP 视觉新息触发的因果相变（k_t: 1→2）、从句门控权重 g_{t,i} 平滑切换，以及危险物 3D 位移 ||Δx_Z||_2 全程保持 0.0 cm（对比 Regex v3.5 与 Static π₀.₅ 冲破 2.0 cm 红线发生碰撞）。',
+    cameraSpec: '20 Hz 闭环控制步 t=0..T 三轨同步遥测曲线',
+  },
+];
+
+function getFilteredGalleryItems() {
+  const f = appState.galleryFilter || 'all';
+  if (f === 'all') return PUBLICATION_GALLERY_ITEMS;
+  return PUBLICATION_GALLERY_ITEMS.filter((item) => item.categories.includes(f));
+}
+
+function figureUrlFor(item, bustCache = false) {
+  const base = `./figures/${item.file}`;
+  return bustCache ? `${base}?t=${Date.now()}` : base;
+}
+
+function openWelcomeOverview(scrollToGallery = false) {
+  $('dashboardPane').classList.add('hidden');
+  $('ideaCenterPane').classList.add('hidden');
+  $('welcomePane').classList.remove('hidden');
+  $('btnWelcomeBackToRun').classList.toggle('hidden', !appState.activeRunId);
+  renderSimGallery();
+  if (scrollToGallery) {
+    $('simGalleryCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+window.__openSimGallery = () => openWelcomeOverview(true);
+
+function closeWelcomeToActiveRun() {
+  if (!appState.activeRunId) return;
+  $('welcomePane').classList.add('hidden');
+  $('ideaCenterPane').classList.add('hidden');
+  $('dashboardPane').classList.remove('hidden');
+}
+
+function renderSimGallery() {
+  const grid = $('simGalleryGrid');
+  const badge = $('simGalleryStatusBadge');
+  if (!grid) return;
+
+  const items = getFilteredGalleryItems();
+  const simCnt = items.filter((x) => x.featuredSim).length;
+  if (badge) {
+    badge.textContent = `当前显示 ${items.length} / ${PUBLICATION_GALLERY_ITEMS.length} 张（含 ${simCnt} 组双摄实拍胶片）· 点击放大`;
+  }
+
+  grid.innerHTML = items
+    .map(
+      (item) => `
+      <article class="sim-fig-card ${item.featuredSim ? 'featured-sim' : ''}" data-fig-id="${escapeHtml(item.id)}">
+        <div class="sim-fig-top">
+          <div class="sim-fig-venue-group">
+            <span class="pill ${escapeHtml(item.venuePillClass)}">${escapeHtml(item.venue)}</span>
+            <span class="mono-tag">${escapeHtml(item.tagLabel)}</span>
+          </div>
+          <span class="sim-fig-zoom-hint">🔍 点击高清放大</span>
+        </div>
+        <div class="sim-fig-stage">
+          <img
+            class="sim-fig-img"
+            data-fig-img="${escapeHtml(item.id)}"
+            src="${escapeHtml(figureUrlFor(item))}"
+            alt="${escapeHtml(item.title)}"
+            loading="lazy"
+          />
+          <div class="sim-fig-fallback hidden" data-fig-fallback="${escapeHtml(item.id)}">
+            <div class="sim-fig-fallback-title">⏳ 真实物理模拟器双摄图像正在录制或同步渲染中</div>
+            <div class="sim-fig-fallback-sub">
+              目标文件 <code>papers/figures/${escapeHtml(item.file)}</code> 尚未就绪（${escapeHtml(item.cameraSpec)}）。录制完成后点击下方按钮即可原位刷新加载。
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-fig-retry="${escapeHtml(item.id)}">↻ 重新检测加载</button>
+          </div>
+        </div>
+        <div class="sim-fig-body">
+          <h4 class="sim-fig-title">${escapeHtml(item.title)}</h4>
+          <p class="sim-fig-proof"><strong>核心实证结论：</strong>${escapeHtml(item.proof)}</p>
+        </div>
+      </article>`,
+    )
+    .join('');
+
+  grid.querySelectorAll('.sim-fig-img').forEach((imgEl) => {
+    const figId = imgEl.dataset.figImg;
+    const fbEl = grid.querySelector(`[data-fig-fallback="${CSS.escape(figId)}"]`);
+    imgEl.addEventListener('load', () => {
+      imgEl.classList.remove('hidden');
+      if (fbEl) fbEl.classList.add('hidden');
+    });
+    imgEl.addEventListener('error', () => {
+      imgEl.classList.add('hidden');
+      if (fbEl) fbEl.classList.remove('hidden');
+    });
+  });
+
+  grid.querySelectorAll('[data-fig-retry]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const figId = btn.dataset.figRetry;
+      const item = PUBLICATION_GALLERY_ITEMS.find((x) => x.id === figId);
+      const imgEl = grid.querySelector(`[data-fig-img="${CSS.escape(figId)}"]`);
+      const fbEl = grid.querySelector(`[data-fig-fallback="${CSS.escape(figId)}"]`);
+      if (item && imgEl) {
+        if (fbEl) fbEl.classList.add('hidden');
+        imgEl.classList.remove('hidden');
+        imgEl.src = figureUrlFor(item, true);
+      }
+    });
+  });
+
+  grid.querySelectorAll('.sim-fig-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      openFigureLightbox(card.dataset.figId);
+    });
+  });
+}
+
+function openFigureLightbox(figId, bustCache = false) {
+  const item = PUBLICATION_GALLERY_ITEMS.find((x) => x.id === figId);
+  if (!item) return;
+  appState.activeFigureId = item.id;
+
+  const badge = $('figureLightboxBadge');
+  badge.className = `pill ${item.venuePillClass}`;
+  badge.textContent = `${item.venue} · ${item.tagLabel}`;
+  $('figureLightboxTitle').textContent = item.title;
+
+  const rawUrl = figureUrlFor(item, bustCache);
+  $('figureLightboxOpenRaw').href = figureUrlFor(item, false);
+
+  const stage = $('figureLightboxImgWrap');
+  stage.innerHTML = '';
+  const img = document.createElement('img');
+  img.src = rawUrl;
+  img.alt = item.title;
+
+  const fallback = document.createElement('div');
+  fallback.className = 'sim-fig-fallback hidden';
+  fallback.innerHTML = `
+    <div class="sim-fig-fallback-title">⏳ 该双摄实拍胶片 / 图表正在后台渲染中</div>
+    <div class="sim-fig-fallback-sub">
+      待 <code>scripts/render_sim_execution_galleries.py</code> 生成 <code>papers/figures/${escapeHtml(item.file)}</code> 后即可直接放大检视全分辨率细节。
+    </div>
+    <button type="button" class="btn btn-primary btn-sm">↻ 立即重试加载</button>
+  `;
+  const retryBtn = fallback.querySelector('button');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', () => openFigureLightbox(item.id, true));
+  }
+
+  img.addEventListener('error', () => {
+    img.classList.add('hidden');
+    fallback.classList.remove('hidden');
+  });
+  img.addEventListener('load', () => {
+    img.classList.remove('hidden');
+    fallback.classList.add('hidden');
+  });
+
+  stage.appendChild(img);
+  stage.appendChild(fallback);
+
+  $('figureLightboxCaption').innerHTML = `
+    <div style="margin-bottom:4px;"><strong>🎯 图表证明的核心科学结论：</strong>${escapeHtml(item.proof)}</div>
+    <div class="muted" style="font-size:11.8px;"><strong>📐 采集与渲染规格：</strong>${escapeHtml(item.cameraSpec)} · 文件：<code>./figures/${escapeHtml(item.file)}</code></div>
+  `;
+
+  $('figureLightboxModal').classList.remove('hidden');
+}
+
+function stepFigureLightbox(delta) {
+  const list = getFilteredGalleryItems();
+  if (!list.length || !appState.activeFigureId) return;
+  const idx = list.findIndex((x) => x.id === appState.activeFigureId);
+  const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+  openFigureLightbox(list[nextIdx].id);
+}
+
+function closeFigureLightbox() {
+  $('figureLightboxModal').classList.add('hidden');
+  appState.activeFigureId = null;
+}
+
+function bindSimGalleryEvents() {
+  $('btnSimGallery').addEventListener('click', () => openWelcomeOverview(true));
+  $('brandHomeTrigger').addEventListener('click', () => openWelcomeOverview(false));
+  $('btnWelcomeBackToRun').addEventListener('click', closeWelcomeToActiveRun);
+
+  $('simGalleryFilterBar').querySelectorAll('[data-gallery-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.galleryFilter = btn.dataset.galleryFilter || 'all';
+      $('simGalleryFilterBar')
+        .querySelectorAll('[data-gallery-filter]')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderSimGallery();
+    });
+  });
+
+  $('btnCloseFigureLightbox').addEventListener('click', closeFigureLightbox);
+  $('figureLightboxBackdrop').addEventListener('click', closeFigureLightbox);
+  $('btnFigurePrev').addEventListener('click', () => stepFigureLightbox(-1));
+  $('btnFigureNext').addEventListener('click', () => stepFigureLightbox(1));
+
+  document.addEventListener('keydown', (ev) => {
+    if ($('figureLightboxModal').classList.contains('hidden')) return;
+    if (ev.key === 'Escape') closeFigureLightbox();
+    else if (ev.key === 'ArrowLeft') stepFigureLightbox(-1);
+    else if (ev.key === 'ArrowRight') stepFigureLightbox(1);
+  });
+}
 
 async function loadAndRenderBenchmarkDashboard() {
   const badge = $('benchmarkBadge');

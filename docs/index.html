@@ -10,7 +10,7 @@
   <div class="app-shell">
     <!-- Top Header -->
     <header class="topbar">
-      <div class="brand">
+      <div class="brand" id="brandHomeTrigger" style="cursor:pointer" title="点击返回工作台总览与 MuJoCo 模拟器实拍画廊">
         <div class="brand-logo">AR</div>
         <div>
           <h1>AutoResearch Loop Studio</h1>
@@ -21,6 +21,7 @@
       <div class="topbar-actions">
         <span id="projectGitBadge" class="pill pill-muted" style="cursor:pointer" title="点击查看项目与实验 Git 仓库管理">🔀 Git: 检测中...</span>
         <span id="sseStatus" class="pill pill-muted">● 未连接</span>
+        <button id="btnSimGallery" class="btn btn-secondary" title="查看 MuJoCo 真实物理模拟器双摄执行实拍与 ICML / ACL 论文图表画廊">🎬 实拍与论文画廊</button>
         <button id="btnIdeaCenter" class="btn btn-idea" title="查看目前 Idea、历史演进原因及顶会/大厂/名校来源论文">💡 Idea 演进与论文库</button>
         <button id="btnSubmission" class="btn btn-secondary" title="顶会倒计时 / 参考文献验真 / AI 披露声明">📅 投稿合规</button>
         <button id="btnNewRun" class="btn btn-primary">+ 新建闭环研究</button>
@@ -57,7 +58,10 @@
       <main class="workspace">
         <!-- Empty Welcome View -->
         <section id="welcomePane" class="welcome-card">
-          <h2>欢迎使用 AutoResearch Loop Studio</h2>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <h2 style="margin-bottom:6px;">欢迎使用 AutoResearch Loop Studio</h2>
+            <button id="btnWelcomeBackToRun" class="btn btn-secondary btn-sm hidden">← 返回当前实验监控台</button>
+          </div>
           <p>融合 <strong>karpathy/autoresearch</strong>（单一指标 Ratchet 棘轮回滚）、<strong>AI-Scientist / AgentLaboratory</strong>（独立文献调研与闭环分析）及 <strong>RD-Agent</strong>（故障感知反馈）架构。</p>
           <div class="welcome-grid">
             <div class="welcome-item">
@@ -80,6 +84,28 @@
             <button class="btn btn-idea" onclick="window.__openIdeaCenter()">💡 查看目前 Idea、历史演进原因 &amp; 顶会/大厂论文库</button>
             <button class="btn btn-primary" onclick="window.__quickLaunch('icml2027-streaming-wam-inference')">🚀 运行 ICML 2027 流式 WAM 闭环实验</button>
             <button class="btn btn-secondary" onclick="window.__quickLaunch('icdcs2027-edge-cloud-wam')">🌐 运行 ICDCS 2027 边云协同实验</button>
+          </div>
+
+          <!-- MuJoCo Dual-Camera Real Simulator Rollouts & ICML/ACL Publication Figure Gallery -->
+          <div id="simGalleryCard" class="card sim-gallery-panel" style="margin-top:18px;text-align:left;">
+            <div class="sim-gallery-header">
+              <div>
+                <div class="run-meta-tags" style="margin-bottom:5px;">
+                  <span class="pill pill-keep">🎥 256×256 agentview + 84×84 eye_in_hand 腕部双摄实拍</span>
+                  <span class="pill pill-info">🏆 ICML 2027 (SP-NW-Mem) &amp; ACL 2027 (v3.6-ACL)</span>
+                  <span id="simGalleryStatusBadge" class="mono-tag">10 张真机实拍与定量论文图表</span>
+                </div>
+                <h3 class="sim-gallery-title">🎬 MuJoCo 真实物理模拟器双摄执行实拍与双顶会论文图表画廊 (ICML 2027 &amp; ACL 2027)</h3>
+                <p class="muted sim-gallery-sub">全部采集自 <code>node106</code> 单张 NVIDIA A100 (80GB) 真实闭环 MuJoCo 物理推演与模型推理轨迹（零合成示意图）。点击任意胶片或图表可开启高清全屏放大检视。</p>
+              </div>
+              <div id="simGalleryFilterBar" class="sim-gallery-filters" role="tablist" aria-label="论文与模拟器图表筛选">
+                <button type="button" class="sim-filter-pill active" data-gallery-filter="all">全部 (10)</button>
+                <button type="button" class="sim-filter-pill" data-gallery-filter="sim">🎥 模拟器实拍对比 (2)</button>
+                <button type="button" class="sim-filter-pill" data-gallery-filter="icml">📘 ICML 2027 图表 (5)</button>
+                <button type="button" class="sim-filter-pill" data-gallery-filter="acl">📗 ACL 2027 图表 (5)</button>
+              </div>
+            </div>
+            <div id="simGalleryGrid" class="sim-gallery-grid"></div>
           </div>
 
           <!-- Official Top-Venue Benchmark Leaderboard & Real A100 Plug-in Before/After Chart -->
@@ -709,6 +735,29 @@
           <button type="submit" class="btn btn-primary">🎩 提交并由品味子智能体打分</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Full-Resolution Figure & Simulator Filmstrip Lightbox Modal -->
+  <div id="figureLightboxModal" class="modal hidden">
+    <div class="modal-backdrop" id="figureLightboxBackdrop"></div>
+    <div class="modal-dialog lightbox-dialog">
+      <div class="modal-header lightbox-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+          <span id="figureLightboxBadge" class="pill pill-info">ICML 2027</span>
+          <h3 id="figureLightboxTitle" style="margin:0;font-size:15px;">图表高清检视</h3>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button type="button" id="btnFigurePrev" class="btn btn-secondary btn-sm" title="上一张图表 (←)">← 上一张</button>
+          <button type="button" id="btnFigureNext" class="btn btn-secondary btn-sm" title="下一张图表 (→)">下一张 →</button>
+          <a id="figureLightboxOpenRaw" class="btn btn-secondary btn-sm" href="./figures/fig1_theorem2_theory.png" target="_blank" rel="noreferrer" style="text-decoration:none;">↗ 原图</a>
+          <button type="button" id="btnCloseFigureLightbox" class="btn-icon" title="关闭 (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="modal-body lightbox-body">
+        <div id="figureLightboxImgWrap" class="lightbox-img-stage"></div>
+        <div id="figureLightboxCaption" class="lightbox-caption-box"></div>
+      </div>
     </div>
   </div>
 

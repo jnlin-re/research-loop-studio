@@ -86,6 +86,7 @@ ALL_METHODS = (
     "spnw_kin_no_abstain",
     "spnw_v47_kin",
     "spnw_v48_kin",
+    "spnw_v49_kin",
     "spnw_global_flush",
 )
 
@@ -527,8 +528,56 @@ def apply_occlusion(
             tex[:, :, 2] = np.where(checker, 30, 225)
             tex = np.clip(tex.astype(np.int16) + rng.integers(-15, 16, size=imgs[ci].shape), 0, 255).astype(np.uint8)
             imgs[ci][bh : 7 * bh, :] = tex[bh : 7 * bh, :]
+    elif occ_type == "glare":
+        # 62.5% (40/64) block-aligned Specular Core + Radial Chromatic Lens-Flare Halo:
+        #   Footprint: central rows 1..6, cols 1..6 [36 blocks] + (0,3),(0,4),(7,3),(7,4) [4 blocks] = 40 blocks.
+        #   Inner 4x4 (rows 2..5, cols 2..5 = 16 blocks): saturated specular core RGB ~ [245, 244, 238] +/- 6
+        #     (b_mean > 230, b_std < 5.5).
+        #   Outer 24 halo blocks: radial chromatic lens flare decaying 232 -> 175 with directional
+        #     diffraction gradient (b_std ~ 14-26, defeating simple pixel-flatness heuristics).
+        m2d = np.zeros((8, 8), dtype=bool)
+        m2d[1:7, 1:7] = True
+        for r_tip, c_tip in ((0, 3), (0, 4), (7, 3), (7, 4)):
+            m2d[r_tip, c_tip] = True
+        core2d = np.zeros((8, 8), dtype=bool)
+        core2d[2:6, 2:6] = True
+        halo2d = m2d & (~core2d)
+
+        yy, xx = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
+        cy, cx = (h - 1) * 0.5, (w - 1) * 0.5
+        dy = (yy - cy) / max(1.0, 0.5 * h)
+        dx = (xx - cx) / max(1.0, 0.5 * w)
+        rad = np.sqrt(dx * dx + dy * dy)
+        ang = np.arctan2(dy, dx)
+        t_rad = np.clip((rad - 0.50) / 0.48, 0.0, 1.0)
+        base_lum = 232.0 - (232.0 - 175.0) * t_rad
+        rays = 11.5 * np.cos(8.0 * ang + 6.0 * rad) + 7.5 * np.sin(14.0 * rad * np.pi)
+        core_base = np.array([245, 244, 238], dtype=np.int16).reshape(1, 1, 3)
+
+        for ci in cam_indices:
+            mask[ci, :] = m2d.reshape(64)
+            flare = np.zeros((h, w, 3), dtype=np.float32)
+            flare[:, :, 0] = base_lum + 16.0 + 0.85 * rays
+            flare[:, :, 1] = base_lum + 1.0 + 0.25 * rays
+            flare[:, :, 2] = base_lum - 17.0 - 0.85 * rays
+            flare_u8 = np.clip(flare + rng.normal(0.0, 2.5, size=(h, w, 3)), 0, 255).astype(np.uint8)
+            core_u8 = np.clip(
+                core_base + rng.integers(-6, 7, size=(h, w, 3), dtype=np.int16), 0, 255
+            ).astype(np.uint8)
+            for r in range(8):
+                for col in range(8):
+                    if not m2d[r, col]:
+                        continue
+                    y0, y1 = r * bh, (r + 1) * bh
+                    x0, x1 = col * bw, (col + 1) * bw
+                    if core2d[r, col]:
+                        imgs[ci][y0:y1, x0:x1] = core_u8[y0:y1, x0:x1]
+                    elif halo2d[r, col]:
+                        imgs[ci][y0:y1, x0:x1] = flare_u8[y0:y1, x0:x1]
     else:
-        raise ValueError(f"Unknown occ_type '{occ_type}'. Expected 'full', 'partial', or 'textured'.")
+        raise ValueError(
+            f"Unknown occ_type '{occ_type}'. Expected 'full', 'partial', 'textured', or 'glare'."
+        )
 
     return out_a, out_w, mask
 
@@ -1485,6 +1534,8 @@ def summarize_episodes(eps: List[Dict[str, Any]]) -> Dict[str, Any]:
         "success_rate_pct": sr,
         "wilson_ci_95_pct": [ci_lo, ci_hi],
         "mean_steps": round(float(np.mean([e["steps"] for e in eps])), 1) if eps else 0.0,
+        "mean_num_slots": round(float(np.mean([e["stats"].get("num_slots", 0) for e in eps])), 2) if eps else 0.0,
+        "mean_mem_slots_mb": round(float(np.mean([e["stats"].get("mem_slots_mb", 0.0) for e in eps])), 3) if eps else 0.0,
         "mean_flushes_pre": round(float(np.mean([e["stats"].get("flushes_pre_shift", 0) for e in eps])), 2) if eps else 0.0,
         "mean_flushes_post": round(float(np.mean([e["stats"].get("flushes_post_shift", 0) for e in eps])), 2) if eps else 0.0,
         "mean_flushes_exec": round(float(np.mean([e["stats"].get("flushes_exec", 0) for e in eps])), 2) if eps else 0.0,
@@ -1563,7 +1614,7 @@ def compute_aggregates(results: Dict[str, Any]) -> Dict[str, Any]:
             for ref_mkey in [
                 k
                 for k in mmap.keys()
-                if k.startswith(("spnw_v45", "spnw_v47_kin", "spnw_v48_kin"))
+                if k.startswith(("spnw_v45", "spnw_v47_kin", "spnw_v48_kin", "spnw_v49_kin"))
             ]:
                 ref_gate = ref_mkey.split("@", 1)[1] if "@" in ref_mkey else "auto"
                 ref_map = {(tk, int(e["ep_seed"])): bool(e["success"]) for tk, e in mmap[ref_mkey]}
@@ -1640,7 +1691,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--n_episodes", type=int, default=5, help="Episodes per (suite, task_id, regime, method)")
     p.add_argument("--init_offset", type=int, default=0, help="Starting index into LIBERO init_states")
     p.add_argument("--pro_axis", type=str, default="auto", help="LIBERO-PRO axis: auto|position|object|environment|semantic|swap|lan")
-    p.add_argument("--occ_type", type=str, default="full", choices=("full", "partial", "textured"))
+    p.add_argument("--occ_type", type=str, default="full", choices=("full", "partial", "textured", "glare"))
     p.add_argument("--occ_cams", type=str, default="agentview", choices=("agentview", "wrist", "both"))
     p.add_argument("--occ_mode", type=str, default="full_episode", choices=("window", "full_episode", "bursts"))
     p.add_argument("--occ_start_step", type=int, default=0)
