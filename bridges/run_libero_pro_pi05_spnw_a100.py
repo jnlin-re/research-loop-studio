@@ -76,6 +76,8 @@ DEFAULT_METHODS = (
 )
 ALL_METHODS = (
     "no_mem",
+    "wrist_only_mask",
+    "per_block_hold",
     "last_clean_hold",
     "fifo16_tight",
     "worldmem_tight",
@@ -87,6 +89,11 @@ ALL_METHODS = (
     "spnw_v47_kin",
     "spnw_v48_kin",
     "spnw_v49_kin",
+    "spnw_v50_k4",
+    "spnw_v50_k8",
+    "spnw_v50_k16",
+    "spnw_v50_kin",
+    "spnw_v50_k32",
     "spnw_global_flush",
 )
 

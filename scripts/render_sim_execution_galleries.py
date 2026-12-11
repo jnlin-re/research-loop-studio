@@ -3,14 +3,15 @@
 CPU-Only Publication Dual-Camera Simulator Filmstrip Renderer
 =============================================================
 Strictly CPU-only, headless rendering (`CUDA_VISIBLE_DEVICES=""`, `MPLBACKEND="Agg"`).
-Reads authentic recorded MuJoCo dual-camera (`agentview` 256x256 + `eye_in_hand`
-84x84 wrist-camera PiP) rollout frames and flexible `manifest.json` metadata
-(with automatic filesystem discovery fallback so there is zero schema brittleness).
+Reads authentic recorded MuJoCo true-chirality (`[::-1, :]`) rollout frames
+(`512x512` 3/4 front-right oblique observer view + `256x256` `eye_in_hand` wrist-camera PiP
++ optional `256x256` occluded `agentview` sensor / 3D true-scene bottom-left inset) and
+flexible `manifest.json` metadata (with automatic filesystem discovery fallback).
 
-Outputs publication-grade vector PDFs (`pdf.fonttype = 42`) and size-optimized
-high-definition PNGs (~350-600 KB) into `papers/figures/`:
-  - ICML 2027 (SP-NW-Mem): `icml_fig5_sim_rollouts.{pdf,png}`
-  - ACL 2027 (v3.6-ACL Discourse-Gated pi_0.5): `acl_fig5_sim_rollouts.{pdf,png}`
+Outputs publication-grade vector PDFs (`pdf.fonttype = 42`, `360 DPI` embedded rasters)
+and razor-sharp high-definition PNGs (`280 DPI` `LANCZOS`) into `papers/figures/`:
+  - ICML 2027 (SP-NW-Kin): `icml_fig5_sim_rollouts.{pdf,png}`
+  - ACL 2027 (v3.8-ACL Discourse-Gated pi_0.5): `acl_fig5_sim_rollouts.{pdf,png}`
 """
 from __future__ import annotations
 
@@ -104,8 +105,8 @@ KNOWN_METHOD_META: List[Tuple[Tuple[str, ...], str, str, str, int]] = [
     (("v34", "no_safety"), "No-Safety (v3.4)", PALETTE["amber"], PALETTE["amber_tint"], 38),
     (("v35", "regex"), "Regex + 5-Wt (v3.5)", PALETTE["regex"], PALETTE["regex_tint"], 40),
     (("flush", "qgate", "q_gate", "rls"), "Global-Flush / Q-Gate", PALETTE["regex"], PALETTE["regex_tint"], 42),
-    (("v36", "discourse", "acl_ours"), "v3.6-ACL (Ours)", PALETTE["ours"], PALETTE["ours_tint"], 90),
-    (("spnw", "sp_nw", "v48", "v47", "v44", "ours"), "SP-NW-Mem (Ours)", PALETTE["ours"], PALETTE["ours_tint"], 95),
+    (("v36", "v37", "v38", "discourse", "acl_ours"), "v3.8-ACL (Ours)", PALETTE["ours"], PALETTE["ours_tint"], 90),
+    (("spnw", "sp_nw", "v50", "v49", "v48", "v47", "v44", "ours"), "SP-NW-Kin (Ours)", PALETTE["ours"], PALETTE["ours_tint"], 95),
 ]
 
 
@@ -116,8 +117,28 @@ def resolve_method_style(method_key: str, raw_label: Optional[str], track: str) 
     probe = f"{key_low} {lbl_low}"
 
     # Check Ours first if explicitly marked
-    if any(tok in probe for tok in ("ours", "spnw", "sp-nw", "sp_nw", "v36", "v3.6", "v37", "v3.7", "v48", "v4.8", "v49", "v4.9")):
-        default_lbl = "SP-NW-Kin v4.9 (Ours)" if track == "icml" else "v3.7-ACL (Ours)"
+    if any(
+        tok in probe
+        for tok in (
+            "ours",
+            "spnw",
+            "sp-nw",
+            "sp_nw",
+            "v36",
+            "v3.6",
+            "v37",
+            "v3.7",
+            "v38",
+            "v3.8",
+            "v48",
+            "v4.8",
+            "v49",
+            "v4.9",
+            "v50",
+            "v5.0",
+        )
+    ):
+        default_lbl = "SP-NW-Kin (Ours)" if track == "icml" else "v3.8-ACL (Ours)"
         label = (raw_label or "").strip() or default_lbl
         return label, PALETTE["ours"], PALETTE["ours_tint"], 95, True
 
@@ -240,28 +261,38 @@ def _discover_frames_from_dir(method_dir: Path) -> List[Dict[str, Any]]:
     agent_files = [
         p
         for p in pngs
-        if p.name.lower().endswith("_agentview.png") or p.name.lower().endswith("-agentview.png")
+        if (
+            p.name.lower().endswith("_agentview.png")
+            or p.name.lower().endswith("-agentview.png")
+            or p.name.lower().endswith("_oblique.png")
+            or p.name.lower().endswith("-oblique.png")
+        )
     ]
     if not agent_files:
-        # Exclude obvious wrist / gt companion files
+        # Exclude obvious wrist / occ / gt companion files
         agent_files = [
             p
             for p in pngs
             if not any(
                 tag in p.stem.lower()
-                for tag in ("_wrist", "-wrist", "eye_in_hand", "_gt", "-gt", "_clean")
+                for tag in ("_wrist", "-wrist", "eye_in_hand", "_gt", "-gt", "_occ", "-occ", "_sensor", "_clean")
             )
         ]
 
     frames: List[Dict[str, Any]] = []
     for idx, af in enumerate(agent_files):
         stem = af.stem
-        prefix = re.sub(r"[_-]?(?:agentview|main|rgb)$", "", stem, flags=re.IGNORECASE)
+        prefix = re.sub(r"[_-]?(?:agentview|oblique|main|rgb)$", "", stem, flags=re.IGNORECASE)
         wrist_candidates = [
             method_dir / f"{prefix}_wrist.png",
             method_dir / f"{prefix}-wrist.png",
             method_dir / f"{prefix}_eye_in_hand.png",
             method_dir / "wrist" / af.name,
+        ]
+        occ_candidates = [
+            method_dir / f"{prefix}_agentview_occ.png",
+            method_dir / f"{prefix}_occ.png",
+            method_dir / f"{prefix}_sensor_occ.png",
         ]
         gt_candidates = [
             method_dir / f"{prefix}_agentview_gt.png",
@@ -269,7 +300,10 @@ def _discover_frames_from_dir(method_dir: Path) -> List[Dict[str, Any]]:
             method_dir / f"{prefix}_unoccluded.png",
         ]
         wrist_p = next((c for c in wrist_candidates if c.is_file()), None)
+        occ_p = next((c for c in occ_candidates if c.is_file()), None)
         gt_p = next((c for c in gt_candidates if c.is_file()), None)
+        inset_p = occ_p if occ_p is not None else gt_p
+        inset_kind = "occ" if occ_p is not None else ("gt" if gt_p is not None else None)
 
         m_step = re.search(r"(?:step|s)[_-]?(\d+)", prefix, flags=re.IGNORECASE)
         step_val: Optional[int] = int(m_step.group(1)) if m_step else None
@@ -286,7 +320,11 @@ def _discover_frames_from_dir(method_dir: Path) -> List[Dict[str, Any]]:
                 "step": step_val,
                 "agentview_path": af,
                 "wrist_path": wrist_p,
+                "occ_path": occ_p,
                 "gt_path": gt_p,
+                "inset_path": inset_p,
+                "inset_kind": inset_kind,
+                "inset_label": None,
                 "raw": {},
             }
         )
@@ -323,7 +361,8 @@ def _normalize_frame_list(
     for idx, f in enumerate(items):
         t_key = str(f.get("key") or f.get("name") or f"t{idx}")
         agent_cand = (
-            f.get("agentview_png")
+            f.get("oblique_png")
+            or f.get("agentview_png")
             or f.get("agentview")
             or f.get("agentview_path")
             or f.get("main_png")
@@ -339,6 +378,13 @@ def _normalize_frame_list(
             or f.get("eye_in_hand")
             or f.get("hand_png")
         )
+        occ_cand = (
+            f.get("agentview_occ_png")
+            or f.get("occ_png")
+            or f.get("sensor_occ_png")
+            or f.get("occluded_sensor_png")
+            or f.get("occluded_png")
+        )
         gt_cand = (
             f.get("agentview_gt_png")
             or f.get("gt_png")
@@ -348,8 +394,9 @@ def _normalize_frame_list(
 
         agent_p = _resolve_image_path(agent_cand, frames_dir, method_key)
         if agent_p is None:
-            # Try automatic `{method}/{t_key}_agentview.png` convention
+            # Try automatic `{method}/{t_key}_agentview.png` or `{t_key}_oblique.png` convention
             for pat in (
+                f"{t_key}_oblique.png",
                 f"{t_key}_agentview.png",
                 f"{method_key}_{t_key}_agentview.png",
                 f"{t_key}.png",
@@ -360,7 +407,7 @@ def _normalize_frame_list(
 
         wrist_p = _resolve_image_path(wrist_cand, frames_dir, method_key)
         if wrist_p is None and agent_p is not None:
-            stem_prefix = re.sub(r"[_-]?(?:agentview|main|rgb)$", "", agent_p.stem, flags=re.IGNORECASE)
+            stem_prefix = re.sub(r"[_-]?(?:agentview|oblique|main|rgb)$", "", agent_p.stem, flags=re.IGNORECASE)
             for wpat in (
                 agent_p.parent / f"{stem_prefix}_wrist.png",
                 agent_p.parent / f"{stem_prefix}_eye_in_hand.png",
@@ -370,9 +417,21 @@ def _normalize_frame_list(
                     wrist_p = wpat
                     break
 
+        occ_p = _resolve_image_path(occ_cand, frames_dir, method_key)
+        if occ_p is None and agent_p is not None:
+            stem_prefix = re.sub(r"[_-]?(?:agentview|oblique|main|rgb)$", "", agent_p.stem, flags=re.IGNORECASE)
+            for opat in (
+                agent_p.parent / f"{stem_prefix}_agentview_occ.png",
+                agent_p.parent / f"{stem_prefix}_occ.png",
+                frames_dir / method_key / f"{t_key}_agentview_occ.png",
+            ):
+                if opat.is_file():
+                    occ_p = opat
+                    break
+
         gt_p = _resolve_image_path(gt_cand, frames_dir, method_key)
         if gt_p is None and agent_p is not None:
-            stem_prefix = re.sub(r"[_-]?(?:agentview|main|rgb)$", "", agent_p.stem, flags=re.IGNORECASE)
+            stem_prefix = re.sub(r"[_-]?(?:agentview|oblique|main|rgb)$", "", agent_p.stem, flags=re.IGNORECASE)
             for gpat in (
                 agent_p.parent / f"{stem_prefix}_agentview_gt.png",
                 frames_dir / method_key / f"{t_key}_agentview_gt.png",
@@ -390,6 +449,11 @@ def _normalize_frame_list(
         if isinstance(step_val, str) and step_val.isdigit():
             step_val = int(step_val)
 
+        inset_p = occ_p if occ_p is not None else gt_p
+        inset_kind = "occ" if occ_p is not None else ("gt" if gt_p is not None else None)
+        raw_inset_lbl = f.get("inset_label") or f.get("sensor_inset_label")
+        inset_lbl = str(raw_inset_lbl).strip() if isinstance(raw_inset_lbl, str) and raw_inset_lbl.strip() else None
+
         label = str(f.get("label") or f.get("title") or f.get("phase_label") or t_key).strip()
         normalized.append(
             {
@@ -398,7 +462,11 @@ def _normalize_frame_list(
                 "step": step_val,
                 "agentview_path": agent_p,
                 "wrist_path": wrist_p,
+                "occ_path": occ_p,
                 "gt_path": gt_p,
+                "inset_path": inset_p,
+                "inset_kind": inset_kind,
+                "inset_label": inset_lbl,
                 "raw": f,
             }
         )
@@ -579,7 +647,10 @@ def load_gallery_spec(frames_dir: Path, track: str) -> Dict[str, Any]:
                 for idx, af in enumerate(fps):
                     prefix = af.name[: -len("_agentview.png")]
                     wp = frames_dir / f"{prefix}_wrist.png"
+                    op = frames_dir / f"{prefix}_agentview_occ.png"
                     gp = frames_dir / f"{prefix}_agentview_gt.png"
+                    occ_ok = op if op.is_file() else None
+                    gt_ok = gp if gp.is_file() else None
                     t_part = prefix[len(mk) :].lstrip("_-") or f"t{idx}"
                     frames.append(
                         {
@@ -588,7 +659,11 @@ def load_gallery_spec(frames_dir: Path, track: str) -> Dict[str, Any]:
                             "step": None,
                             "agentview_path": af,
                             "wrist_path": wp if wp.is_file() else None,
-                            "gt_path": gp if gp.is_file() else None,
+                            "occ_path": occ_ok,
+                            "gt_path": gt_ok,
+                            "inset_path": occ_ok if occ_ok is not None else gt_ok,
+                            "inset_kind": "occ" if occ_ok is not None else ("gt" if gt_ok is not None else None),
+                            "inset_label": None,
                             "raw": {},
                         }
                     )
@@ -622,19 +697,19 @@ def load_gallery_spec(frames_dir: Path, track: str) -> Dict[str, Any]:
     # Default titles & task banners tailored to ICML 2027 vs ACL 2027
     if track == "icml":
         default_title = (
-            "Closed-Loop MuJoCo Dual-Camera Execution Under Dynamic Occlusion & Displaced-Object Revisit"
+            "Closed-Loop MuJoCo 3/4-View & Wrist Execution Under Dynamic Occlusion & Displaced-Object Revisit"
         )
         default_sub = (
-            "LIBERO + Frozen pi_0.5 / Wan2.2-5B: 256x256 agentview with 84x84 eye_in_hand Wrist PiP "
-            "(SP-NW-Mem prevents stale-slot ghosting while preserving occluded context)"
+            "LIBERO + Frozen pi_0.5: 512x512 3/4 Oblique Observer View + 256x256 eye_in_hand Wrist PiP "
+            "(SP-NW-Kin prevents stale-slot ghosting while executing blind grasps)"
         )
     else:
         default_title = (
-            "Closed-Loop MuJoCo Dual-Camera Execution on Coreference & Safety-Critical Instructions"
+            "Closed-Loop MuJoCo 3/4-View & Wrist Execution on Coreference & Safety-Critical Instructions"
         )
         default_sub = (
-            "LIBERO + Frozen pi_0.5: 256x256 agentview with 84x84 eye_in_hand Wrist PiP "
-            "(v3.7-ACL resolves cross-clause coreference and enforces 0.0 cm hazard invariance)"
+            "LIBERO + Frozen pi_0.5: 512x512 3/4 Oblique Observer View + 256x256 eye_in_hand Wrist PiP "
+            "(v3.8-ACL resolves cross-clause coreference and enforces 0.0 cm hazard invariance)"
         )
 
     title = str(manifest.get("title") or manifest.get("figure_title") or default_title).strip()
@@ -854,7 +929,7 @@ def _format_row_metrics_summary(row: Dict[str, Any], track: str) -> str:
 
     if not parts:
         n_f = len(row.get("frames", []))
-        cam_note = "256px + 84px Wrist" if any(f.get("wrist_path") for f in row.get("frames", [])) else "256px agentview"
+        cam_note = "512px 3/4 + Wrist" if any(f.get("wrist_path") for f in row.get("frames", [])) else "512px 3/4 view"
         return f"{n_f} keyframes\n{cam_note}"
 
     if len(parts) <= 2:
@@ -912,21 +987,21 @@ def save_pdf_and_optimized_png(
     fig: plt.Figure,
     out_dir: Path,
     stem: str,
-    base_dpi: int = 220,
-    target_max_kb: int = 600,
+    base_dpi: int = 280,
+    target_max_kb: int = 1400,
 ) -> Tuple[Path, Path]:
     """
-    Save vector TrueType PDF (`pdf.fonttype = 42`) and an optimized crisp PNG
-    comfortably within the ~350-600 KB target window for fast Web & GitHub Pages loading.
+    Save vector TrueType PDF (`pdf.fonttype = 42`, `360 DPI` embedded rasters so `512x512`
+    3/4 views retain 1:1 native pixel detail) and a razor-sharp 24-bit lossless RGB PNG.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = out_dir / f"{stem}.pdf"
     png_path = out_dir / f"{stem}.png"
 
-    # 1. Vector PDF with high-DPI embedded rasters
-    fig.savefig(pdf_path, format="pdf", dpi=300, bbox_inches="tight", pad_inches=0.05)
+    # 1. Vector PDF with high-DPI embedded rasters (`1.58 in * 360 DPI = 568 px > 512 px`)
+    fig.savefig(pdf_path, format="pdf", dpi=360, bbox_inches="tight", pad_inches=0.05)
 
-    # 2. Render PNG and optimize size cleanly without blurring typography
+    # 2. Render full 24-bit RGB PNG at `base_dpi` (`280 DPI`) for razor-sharp gripper & object text
     max_bytes = int(target_max_kb * 1024)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=base_dpi, bbox_inches="tight", pad_inches=0.05)
@@ -939,8 +1014,24 @@ def save_pdf_and_optimized_png(
     best_bytes = lossless_buf.getvalue()
 
     if len(best_bytes) > max_bytes:
-        # High-DPI adaptive 256-color FASTOCTREE quantization preserves razor-sharp vector text
-        # while compressing multi-panel 3D MuJoCo textures cleanly into ~350-580 KB.
+        # First try true 24-bit RGB lossless at slightly smaller DPIs (zero dithering noise!)
+        for rgb_dpi in (250, 225):
+            if rgb_dpi >= base_dpi:
+                continue
+            r_buf = io.BytesIO()
+            fig.savefig(r_buf, format="png", dpi=rgb_dpi, bbox_inches="tight", pad_inches=0.05)
+            r_buf.seek(0)
+            with Image.open(r_buf) as r_src:
+                r_rgb = r_src.convert("RGB")
+            r_out = io.BytesIO()
+            r_rgb.save(r_out, format="PNG", optimize=True, compress_level=9)
+            cand_bytes = r_out.getvalue()
+            best_bytes = cand_bytes
+            if len(cand_bytes) <= max_bytes:
+                break
+
+    if len(best_bytes) > max_bytes:
+        # Clean un-dithered FASTOCTREE palette fallback if a tight custom `--target_max_kb` was requested
         for cand_dpi in (260, 230, 200, 175):
             q_raw_buf = io.BytesIO()
             fig.savefig(q_raw_buf, format="png", dpi=cand_dpi, bbox_inches="tight", pad_inches=0.05)
@@ -950,7 +1041,7 @@ def save_pdf_and_optimized_png(
             quant_im = q_rgb.quantize(
                 colors=256,
                 method=Image.Quantize.FASTOCTREE,
-                dither=Image.Dither.FLOYDSTEINBERG,
+                dither=Image.Dither.NONE,
             )
             q_out = io.BytesIO()
             quant_im.save(q_out, format="PNG", optimize=True, compress_level=9)
@@ -969,8 +1060,8 @@ def render_filmstrip_gallery(
     out_dir: Path,
     track: str,
     stem: str,
-    dpi: int = 220,
-    target_max_kb: int = 600,
+    dpi: int = 280,
+    target_max_kb: int = 1400,
 ) -> Tuple[Path, Path]:
     """Render a multi-row dual-camera MuJoCo execution filmstrip figure."""
     configure_pub_style()
@@ -1013,7 +1104,7 @@ def render_filmstrip_gallery(
     ax_banner.set_axis_off()
     ax_banner.set_xlim(0, 1)
     ax_banner.set_ylim(0, 1)
-    venue_tag = "ICML 2027 · SP-NW-Kin v4.9" if track == "icml" else "ACL 2027 · v3.7-ACL Discourse Gate"
+    venue_tag = "ICML 2027 · SP-NW-Kin" if track == "icml" else "ACL 2027 · v3.8-ACL Discourse Gate"
     ax_banner.add_patch(
         mpatches.FancyBboxPatch(
             (0.002, 0.06),
@@ -1192,7 +1283,7 @@ def render_filmstrip_gallery(
                 continue
 
             frame = frames[c_idx]
-            agent_arr = _load_rgb_resized(frame["agentview_path"], (256, 256), needs_vflip=needs_vflip)
+            agent_arr = _load_rgb_resized(frame["agentview_path"], (512, 512), needs_vflip=needs_vflip)
             ax_img.imshow(agent_arr, interpolation="lanczos", aspect="equal")
             ax_img.set_xticks([])
             ax_img.set_yticks([])
@@ -1225,10 +1316,10 @@ def render_filmstrip_gallery(
                     zorder=7,
                 )
 
-            # Top-right 84x84 eye_in_hand Wrist-Camera PiP inset (`84 / 256 = 0.328125`)
+            # Top-right 256x256 eye_in_hand Wrist-Camera PiP inset (LANCZOS full native clarity)
             wrist_path: Optional[Path] = frame.get("wrist_path")
             if wrist_path is not None and wrist_path.is_file():
-                wrist_arr = _load_rgb_resized(wrist_path, (84, 84), needs_vflip=needs_vflip)
+                wrist_arr = _load_rgb_resized(wrist_path, (256, 256), needs_vflip=needs_vflip)
                 # Subtle dark backdrop frame for high contrast on bright scene backgrounds
                 ax_img.add_patch(
                     mpatches.Rectangle(
@@ -1268,33 +1359,65 @@ def render_filmstrip_gallery(
                     ),
                 )
 
-            # Optional bottom-left GT unoccluded pose mini-inset if distinct `agentview_gt_png` exists
-            gt_path: Optional[Path] = frame.get("gt_path")
-            if gt_path is not None and gt_path.is_file() and gt_path != frame["agentview_path"]:
-                gt_arr = _load_rgb_resized(gt_path, (64, 64), needs_vflip=needs_vflip)
-                ax_gt = ax_img.inset_axes([0.024, 0.024, 0.245, 0.245], zorder=6)
-                ax_gt.imshow(gt_arr, interpolation="lanczos", aspect="equal")
+            # Optional bottom-left occluded-sensor (`agentview_occ_png`) or 3D GT (`agentview_gt_png`) inset
+            inset_path: Optional[Path] = (
+                frame.get("inset_path") or frame.get("occ_path") or frame.get("gt_path")
+            )
+            if inset_path is not None and inset_path.is_file() and inset_path != frame["agentview_path"]:
+                inset_arr = _load_rgb_resized(inset_path, (192, 192), needs_vflip=needs_vflip)
+                inset_kind = frame.get("inset_kind")
+                explicit_inset_lbl = frame.get("inset_label")
+                inset_mean = float(inset_arr.mean())
+                main_mean = float(agent_arr.mean())
+
+                if isinstance(explicit_inset_lbl, str) and explicit_inset_lbl.strip():
+                    inset_badge = explicit_inset_lbl.strip()
+                elif inset_kind == "occ" or (inset_mean < 36.0 and main_mean > 55.0):
+                    inset_badge = "Cam0 Blackout" if inset_mean < 48.0 else "Cam0 Occluded"
+                else:
+                    inset_badge = "3D True Scene"
+
+                is_occ_badge = any(
+                    tok in inset_badge.lower() for tok in ("cam0", "blackout", "occlud", "blind", "sensor")
+                )
+                inset_border_col = PALETTE["amber"] if is_occ_badge else PALETTE["sky"]
+
+                ax_img.add_patch(
+                    mpatches.Rectangle(
+                        (0.018, 0.018),
+                        0.282,
+                        0.282,
+                        transform=ax_img.transAxes,
+                        facecolor="#0F172A",
+                        edgecolor="none",
+                        alpha=0.45,
+                        zorder=5,
+                    )
+                )
+                ax_gt = ax_img.inset_axes([0.024, 0.024, 0.270, 0.270], zorder=6)
+                ax_gt.imshow(inset_arr, interpolation="lanczos", aspect="equal")
                 ax_gt.set_xticks([])
                 ax_gt.set_yticks([])
                 for sp in ax_gt.spines.values():
                     sp.set_visible(True)
-                    sp.set_edgecolor(PALETTE["sky"])
-                    sp.set_linewidth(1.2)
+                    sp.set_edgecolor(inset_border_col)
+                    sp.set_linewidth(1.35)
                 ax_gt.text(
-                    0.08,
-                    0.08,
-                    "GT",
+                    0.50,
+                    0.07,
+                    inset_badge,
                     transform=ax_gt.transAxes,
-                    ha="left",
+                    ha="center",
                     va="bottom",
-                    fontsize=4.9,
+                    fontsize=4.25,
                     fontweight="bold",
                     color="white",
                     bbox=dict(
-                        boxstyle="round,pad=0.12",
+                        boxstyle="round,pad=0.13,rounding_size=0.18",
                         facecolor="#0F172A",
-                        edgecolor="none",
-                        alpha=0.78,
+                        edgecolor=inset_border_col,
+                        linewidth=0.45,
+                        alpha=0.86,
                     ),
                 )
 
@@ -1316,30 +1439,30 @@ def render_filmstrip_gallery(
                 ax_cap.text(
                     0.5,
                     0.67,
-                    _truncate(tele_line1, 24),
+                    _truncate(tele_line1, 33),
                     ha="center",
                     va="center",
-                    fontsize=5.8,
+                    fontsize=4.85,
                     fontweight="bold",
                     color=PALETTE["ink"],
                 )
                 ax_cap.text(
                     0.5,
                     0.28,
-                    _truncate(tele_line2, 26),
+                    _truncate(tele_line2, 33),
                     ha="center",
                     va="center",
-                    fontsize=5.55,
+                    fontsize=4.95,
                     color=PALETTE["muted"],
                 )
             else:
                 ax_cap.text(
                     0.5,
                     0.49,
-                    _truncate(tele_line1, 24),
+                    _truncate(tele_line1, 33),
                     ha="center",
                     va="center",
-                    fontsize=5.95,
+                    fontsize=5.0,
                     fontweight="bold",
                     color=PALETTE["ink"],
                 )
@@ -1381,29 +1504,35 @@ def _run_ephemeral_self_test() -> None:
             dr.rectangle([size // 4, size // 3, 3 * size // 4, 3 * size // 4], outline=(240, 240, 240), width=2)
             im.save(path, format="PNG")
 
-        # 1) Test manifest.json schema (ICML)
+        # 1) Test manifest.json schema (ICML: 512x512 3/4 oblique + 256x256 wrist + Cam0 Blackout inset)
         icml_dir = tmp_root / "icml_spnw"
         methods_spec = {}
         for m_idx, (mk, mlbl, succ, badge, col_rgb) in enumerate(
             [
                 ("no_mem", "No-Mem Baseline", False, "FAIL ✗", (110, 118, 128)),
                 ("worldmem_kin", "WorldMem-Kin", False, "GHOST FAIL ✗", (175, 95, 55)),
-                ("spnw_ours", "SP-NW-Mem (Ours)", True, "SUCCESS ✓", (45, 115, 168)),
+                ("spnw_v50_kin", "SP-NW-Kin (Ours)", True, "SUCCESS ✓", (45, 115, 168)),
             ]
         ):
             f_list = []
             for c_idx, (tk, tlbl, st) in enumerate(
                 [
-                    ("t0_init", "t0: Initial Scene", 8),
-                    ("t1_disp", "t1: Object Displaced", 46),
-                    ("t2_occ", "t2: Dynamic Occluder", 94),
-                    ("t3_grasp", "t3: Memory-Guided Grasp", 142),
+                    ("t0_init", "t0: Initial Pose", 0),
+                    ("t1_shift", "t1: 3rd Shift Re-Obs", 29),
+                    ("t2_excur", "t2: Side Arm Excursion", 49),
+                    ("t3_occ", "t3: Occluded Grasp", 74),
+                    ("t4_final", "t4: Final Outcome", 195),
                 ]
             ):
                 ap = icml_dir / mk / f"{tk}_agentview.png"
                 wp = icml_dir / mk / f"{tk}_wrist.png"
-                make_dummy_png(ap, 256, (col_rgb[0] + c_idx * 10, col_rgb[1], col_rgb[2]))
-                make_dummy_png(wp, 84, (col_rgb[0], col_rgb[1] + 25, col_rgb[2]))
+                make_dummy_png(ap, 512, (col_rgb[0] + c_idx * 10, col_rgb[1], col_rgb[2]))
+                make_dummy_png(wp, 256, (col_rgb[0], col_rgb[1] + 25, col_rgb[2]))
+                occ_rel = None
+                if tk == "t3_occ":
+                    op = icml_dir / mk / f"{tk}_agentview_occ.png"
+                    make_dummy_png(op, 256, (14, 15, 16))
+                    occ_rel = f"{mk}/{tk}_agentview_occ.png"
                 f_list.append(
                     {
                         "key": tk,
@@ -1411,23 +1540,24 @@ def _run_ephemeral_self_test() -> None:
                         "step": st,
                         "agentview_png": f"{mk}/{tk}_agentview.png",
                         "wrist_png": f"{mk}/{tk}_wrist.png",
+                        "agentview_occ_png": occ_rel,
                         "F1": 0.93 if succ else 0.41,
                         "delta_x_wine": -0.11 if c_idx >= 1 else 0.0,
-                        "note": "Stale slot evicted" if succ else "Ghost pose drift",
+                        "note": "Occluded Grasp (Cam0 Blind)" if tk == "t3_occ" else ("Stale slot evicted" if succ else "Ghost pose drift"),
                     }
                 )
             methods_spec[mk] = {
                 "label": mlbl,
                 "success": succ,
                 "outcome_badge": badge,
-                "metrics": {"F1": 0.93 if succ else 0.41, "delta_x_wine": -0.11, "steps": 148},
+                "metrics": {"F1": 0.93 if succ else 0.41, "delta_x_wine": -0.11, "steps": 195},
                 "frames": f_list,
             }
         (icml_dir / "manifest.json").write_text(
             json.dumps(
                 {
-                    "instruction": "pick up the displaced wine bottle behind the moving occluder and place it on the rack",
-                    "regime": "LIBERO-PRO DynRevisit",
+                    "instruction": "pick up the cream cheese and place it in the basket",
+                    "regime": "LIBERO-Object T1 (3-Shift + Side Excursion)",
                     "methods": methods_spec,
                 },
                 indent=2,
@@ -1435,12 +1565,12 @@ def _run_ephemeral_self_test() -> None:
             encoding="utf-8",
         )
 
-        # 2) Test pure directory discovery fallback without manifest.json (ACL)
+        # 2) Test pure directory discovery fallback without manifest.json (ACL: v38_acl_ours -> v3.8-ACL (Ours))
         acl_dir = tmp_root / "acl_discourse"
-        for mk, col_rgb in [("killer_clause_split", (170, 90, 50)), ("v35_regex_5weight", (155, 95, 135)), ("v36_acl_ours", (45, 118, 172))]:
-            for c_idx in range(4):
-                make_dummy_png(acl_dir / mk / f"t{c_idx}_step{c_idx * 35 + 10}_agentview.png", 256, col_rgb)
-                make_dummy_png(acl_dir / mk / f"t{c_idx}_step{c_idx * 35 + 10}_wrist.png", 84, col_rgb)
+        for mk, col_rgb in [("killer_clause_split", (170, 90, 50)), ("v34_no_safety_guard", (185, 130, 45)), ("v38_acl_ours", (45, 118, 172))]:
+            for c_idx in range(5):
+                make_dummy_png(acl_dir / mk / f"t{c_idx}_step{c_idx * 35 + 10}_agentview.png", 512, col_rgb)
+                make_dummy_png(acl_dir / mk / f"t{c_idx}_step{c_idx * 35 + 10}_wrist.png", 256, col_rgb)
 
         out_dir = tmp_root / "out_figs"
         icml_pdf, icml_png = render_filmstrip_gallery(icml_dir, out_dir, "icml", "icml_fig5_sim_rollouts")
@@ -1448,9 +1578,9 @@ def _run_ephemeral_self_test() -> None:
 
         for p in (icml_pdf, icml_png, acl_pdf, acl_png):
             assert p.is_file() and p.stat().st_size > 10_000, f"Self-test output invalid: {p}"
-        assert icml_png.stat().st_size <= 650 * 1024, f"ICML PNG exceeded target cap: {icml_png.stat().st_size}"
-        assert acl_png.stat().st_size <= 650 * 1024, f"ACL PNG exceeded target cap: {acl_png.stat().st_size}"
-        print("[SelfTest] PASS: Both manifest.json and directory-fallback filmstrips rendered cleanly!")
+        assert icml_png.stat().st_size <= 1550 * 1024, f"ICML PNG exceeded target cap: {icml_png.stat().st_size}"
+        assert acl_png.stat().st_size <= 1550 * 1024, f"ACL PNG exceeded target cap: {acl_png.stat().st_size}"
+        print("[SelfTest] PASS: Both 512x512 manifest.json and directory-fallback filmstrips rendered cleanly!")
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -1484,12 +1614,12 @@ def parse_args() -> argparse.Namespace:
         default="all",
         help="Which paper's simulator execution filmstrip to render (default: all)",
     )
-    p.add_argument("--dpi", type=int, default=220, help="Base raster DPI for PNG outputs (default: 220)")
+    p.add_argument("--dpi", type=int, default=280, help="Base raster DPI for PNG outputs (default: 280)")
     p.add_argument(
         "--target_max_kb",
         type=int,
-        default=600,
-        help="Target upper bound in KB for optimized web/publication PNGs (default: 600)",
+        default=1400,
+        help="Target upper bound in KB for high-definition 24-bit publication PNGs (default: 1400)",
     )
     p.add_argument(
         "--self_test",

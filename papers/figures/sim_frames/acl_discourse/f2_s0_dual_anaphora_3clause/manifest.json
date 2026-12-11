@@ -1,0 +1,1090 @@
+{
+  "needs_vertical_flip": false,
+  "scenario_id": "f2_s0_dual_anaphora_3clause",
+  "regime": "F2_dual_anaphora_3clause",
+  "prompt": "open the top drawer of the cabinet, pick up the bowl, and put it inside there",
+  "hazard_obj": null,
+  "column_headers": [
+    "t0: Initial Scene",
+    "t1: Subgoal 1",
+    "t2: Discourse Handoff",
+    "t3: Subgoal 2 Transport",
+    "t4: Final Outcome"
+  ],
+  "method_order": [
+    "static_full",
+    "killer_clause_split",
+    "v33_raw_paligemma",
+    "v37_acl_ours"
+  ],
+  "methods": {
+    "static_full": {
+      "scenario_id": "f2_s0_dual_anaphora_3clause",
+      "key": "static_full",
+      "method": "static_full",
+      "label": "Static pi_0.5",
+      "tag": "f2_drawer_bowl_it_inside_there_s0",
+      "prompt": "open the top drawer of the cabinet, pick up the bowl, and put it inside there",
+      "ep_seed": 3800,
+      "success": true,
+      "order_verified_goal_met": true,
+      "hazard_obj": null,
+      "hazard_violated": false,
+      "max_hazard_disp_m": 0.0,
+      "failure_mode": "",
+      "first_done_step": [
+        206
+      ],
+      "causal_transitions": [
+        {
+          "step": 80,
+          "from_k": 0,
+          "to_k": 1,
+          "reason": "causal_articulate_grasp_release",
+          "siglip_peak": 0.2359,
+          "max_excursion_m": 0.2344
+        },
+        {
+          "step": 160,
+          "from_k": 1,
+          "to_k": 2,
+          "reason": "causal_acquire_grasp_lift",
+          "siglip_peak": 0.2083,
+          "max_excursion_m": 0.2498
+        }
+      ],
+      "total_steps": 206,
+      "metrics": {
+        "success": true,
+        "hazard_violated": false,
+        "max_hazard_disp_cm": 0.0,
+        "steps": 206
+      },
+      "frames": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 203,
+          "step": 203,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0045,
+          "eef_z_m": 1.1713,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 204,
+          "step": 204,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0048,
+          "eef_z_m": 1.1706,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 205,
+          "step": 205,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0072,
+          "eef_z_m": 1.1709,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 206,
+          "step": 206,
+          "active_k": 2,
+          "subgoal_done": [
+            true
+          ],
+          "grip_ap_m": 0.0128,
+          "eef_z_m": 1.172,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ],
+      "milestones": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 203,
+          "step": 203,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0045,
+          "eef_z_m": 1.1713,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 204,
+          "step": 204,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0048,
+          "eef_z_m": 1.1706,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 205,
+          "step": 205,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0072,
+          "eef_z_m": 1.1709,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 206,
+          "step": 206,
+          "active_k": 2,
+          "subgoal_done": [
+            true
+          ],
+          "grip_ap_m": 0.0128,
+          "eef_z_m": 1.172,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/static_full/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ]
+    },
+    "killer_clause_split": {
+      "scenario_id": "f2_s0_dual_anaphora_3clause",
+      "key": "killer_clause_split",
+      "method": "killer_clause_split",
+      "label": "Clause-Split (Killer)",
+      "tag": "f2_drawer_bowl_it_inside_there_s0",
+      "prompt": "open the top drawer of the cabinet, pick up the bowl, and put it inside there",
+      "ep_seed": 3800,
+      "success": false,
+      "order_verified_goal_met": false,
+      "hazard_obj": null,
+      "hazard_violated": false,
+      "max_hazard_disp_m": 0.0,
+      "failure_mode": "coref_anaphora_stall",
+      "first_done_step": [
+        null
+      ],
+      "causal_transitions": [
+        {
+          "step": 100,
+          "from_k": 0,
+          "to_k": 1,
+          "reason": "causal_articulate_excursion_innov_dwell",
+          "siglip_peak": 0.2233,
+          "max_excursion_m": 0.3263
+        },
+        {
+          "step": 172,
+          "from_k": 1,
+          "to_k": 2,
+          "reason": "causal_acquire_grasp_lift",
+          "siglip_peak": 0.3346,
+          "max_excursion_m": 0.2704
+        }
+      ],
+      "total_steps": 420,
+      "metrics": {
+        "success": false,
+        "hazard_violated": false,
+        "max_hazard_disp_cm": 0.0,
+        "steps": 420
+      },
+      "frames": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0701,
+          "eef_z_m": 1.0367,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0043,
+          "eef_z_m": 1.0524,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 0.9707,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 0.9612,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ],
+      "milestones": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0701,
+          "eef_z_m": 1.0367,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0043,
+          "eef_z_m": 1.0524,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 0.9707,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 0.9612,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/killer_clause_split/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ]
+    },
+    "v33_raw_paligemma": {
+      "scenario_id": "f2_s0_dual_anaphora_3clause",
+      "key": "v33_raw_paligemma",
+      "method": "v33_raw_paligemma",
+      "label": "Raw PaliGemma (v3.3)",
+      "tag": "f2_drawer_bowl_it_inside_there_s0",
+      "prompt": "open the top drawer of the cabinet, pick up the bowl, and put it inside there",
+      "ep_seed": 3800,
+      "success": false,
+      "order_verified_goal_met": false,
+      "hazard_obj": null,
+      "hazard_violated": false,
+      "max_hazard_disp_m": 0.0,
+      "failure_mode": "multi_clause_discourse_fail",
+      "first_done_step": [
+        null
+      ],
+      "causal_transitions": [
+        {
+          "step": 100,
+          "from_k": 0,
+          "to_k": 1,
+          "reason": "causal_articulate_excursion_innov_dwell",
+          "siglip_peak": 0.2199,
+          "max_excursion_m": 0.3227
+        },
+        {
+          "step": 172,
+          "from_k": 1,
+          "to_k": 2,
+          "reason": "causal_acquire_grasp_lift",
+          "siglip_peak": 0.3327,
+          "max_excursion_m": 0.229
+        }
+      ],
+      "total_steps": 420,
+      "metrics": {
+        "success": false,
+        "hazard_violated": false,
+        "max_hazard_disp_cm": 0.0,
+        "steps": 420
+      },
+      "frames": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0781,
+          "eef_z_m": 1.0366,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0016,
+          "eef_z_m": 1.0559,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0797,
+          "eef_z_m": 1.0242,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 1.0051,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ],
+      "milestones": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0781,
+          "eef_z_m": 1.0366,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0016,
+          "eef_z_m": 1.0559,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0797,
+          "eef_z_m": 1.0242,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0798,
+          "eef_z_m": 1.0051,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v33_raw_paligemma/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ]
+    },
+    "v37_acl_ours": {
+      "scenario_id": "f2_s0_dual_anaphora_3clause",
+      "key": "v37_acl_ours",
+      "method": "v37_acl_ours",
+      "label": "v3.7-ACL (Ours)",
+      "tag": "f2_drawer_bowl_it_inside_there_s0",
+      "prompt": "open the top drawer of the cabinet, pick up the bowl, and put it inside there",
+      "ep_seed": 3800,
+      "success": false,
+      "order_verified_goal_met": false,
+      "hazard_obj": null,
+      "hazard_violated": false,
+      "max_hazard_disp_m": 0.0,
+      "failure_mode": "multi_clause_discourse_fail",
+      "first_done_step": [
+        null
+      ],
+      "causal_transitions": [
+        {
+          "step": 100,
+          "from_k": 0,
+          "to_k": 1,
+          "reason": "causal_articulate_excursion_innov_dwell",
+          "siglip_peak": 0.2191,
+          "max_excursion_m": 0.3238
+        },
+        {
+          "step": 172,
+          "from_k": 1,
+          "to_k": 2,
+          "reason": "causal_acquire_grasp_lift",
+          "siglip_peak": 0.3388,
+          "max_excursion_m": 0.2451
+        }
+      ],
+      "total_steps": 420,
+      "metrics": {
+        "success": false,
+        "hazard_violated": false,
+        "max_hazard_disp_cm": 0.0,
+        "steps": 420
+      },
+      "frames": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.076,
+          "eef_z_m": 1.0367,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0016,
+          "eef_z_m": 1.0442,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0795,
+          "eef_z_m": 1.2031,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0799,
+          "eef_z_m": 1.2512,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ],
+      "milestones": [
+        {
+          "key": "t0_init",
+          "milestone": "t0_init",
+          "label": "t0: Initial Scene",
+          "frame_idx": 0,
+          "step": 0,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0775,
+          "eef_z_m": 1.176,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t0_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t0_init_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t1_subgoal1",
+          "milestone": "t1_subgoal1",
+          "label": "t1: Subgoal 1",
+          "frame_idx": 100,
+          "step": 100,
+          "active_k": 0,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.076,
+          "eef_z_m": 1.0367,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t1_subgoal1_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t1_subgoal1_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t2_handoff",
+          "milestone": "t2_handoff",
+          "label": "t2: Discourse Handoff",
+          "frame_idx": 172,
+          "step": 172,
+          "active_k": 1,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0016,
+          "eef_z_m": 1.0442,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t2_handoff_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t2_handoff_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t3_subgoal2",
+          "milestone": "t3_subgoal2",
+          "label": "t3: Subgoal 2 Transport",
+          "frame_idx": 296,
+          "step": 296,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0795,
+          "eef_z_m": 1.2031,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t3_subgoal2_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t3_subgoal2_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        },
+        {
+          "key": "t4_outcome",
+          "milestone": "t4_outcome",
+          "label": "t4: Final Outcome",
+          "frame_idx": 420,
+          "step": 420,
+          "active_k": 2,
+          "subgoal_done": [
+            false
+          ],
+          "grip_ap_m": 0.0799,
+          "eef_z_m": 1.2512,
+          "hazard_disp_m": 0.0,
+          "hazard_contact": false,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t4_outcome_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/acl_discourse/f2_s0_dual_anaphora_3clause/v37_acl_ours/t4_outcome_wrist.png",
+          "resolution": [
+            256,
+            256,
+            3
+          ]
+        }
+      ]
+    }
+  }
+}

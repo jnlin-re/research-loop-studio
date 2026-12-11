@@ -603,8 +603,9 @@ def generate_fig2_wan5b(trace_path: Path, out_dir: Path, dpi: int = 300) -> Tupl
         zorder=6,
     )
 
-    ax_cos.set_ylim(86.0, 106.0)
-    ax_cos.set_yticks([88, 92, 96, 100, 104])
+    ax_cos.axhline(100.0, color="#B0BAC5", linestyle=":", linewidth=0.75, zorder=1)
+    ax_cos.set_ylim(86.0, 105.5)
+    ax_cos.set_yticks([88, 92, 96, 100])
     ax_cos.set_xticks(x)
     ax_cos.set_xticklabels(labels, fontsize=7.2)
     ax_cos.set_ylabel(r"Active Patch Cos ($\uparrow$, %)")
@@ -853,7 +854,7 @@ ROUND4_METHOD_META: Dict[str, Tuple[str, str, str]] = {
     "worldmem_soft": ("WorldMem (Soft)", "#E08250", "//"),
     "spnw_global_flush": ("SP-NW (Global Flush)", COLORS["purple"], "///"),
     "spnw_v45": ("SP-NW (Pure SE(3))", COLORS["sky"], ""),
-    "spnw_v47_kin": ("SP-NW-Kin (Ours)", COLORS["spnw"], ""),
+    "spnw_v47_kin": ("SP-NW-Kin (K=16, Ours)", COLORS["spnw"], ""),
 }
 
 ROUND4_REGIME_LABELS: Dict[str, str] = {
@@ -915,7 +916,12 @@ def _sort_method_keys(keys: List[str]) -> List[str]:
     return sorted(keys, key=_rank)
 
 
-def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 300) -> Optional[Tuple[Path, Path]]:
+def generate_fig4_pi05_libero_pro(
+    round4_path: Path,
+    out_dir: Path,
+    dpi: int = 300,
+    v50_path: Optional[Path] = None,
+) -> Optional[Tuple[Path, Path]]:
     if not round4_path.is_file():
         print(f"[Fig 4] Warning: --round4_json not found at {round4_path}; skipping Figure 4.")
         return None
@@ -927,6 +933,35 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
     if not overall:
         print(f"[Fig 4] Warning: 'aggregates.overall_all_suites' empty in {round4_path}; skipping Figure 4.")
         return None
+
+    # Load verified 12-task-cluster hierarchical bootstrap & exact 2^12 sign-flip Holm p-values from v5.0 trace
+    cluster_holm_max: Optional[float] = None
+    signflip_holm_max: Optional[float] = None
+    n_clusters_verified: int = 12
+    if v50_path is not None and v50_path.is_file():
+        v50_data = load_json(v50_path)
+        pooled_cb = (
+            v50_data.get("blockC_sensitivity_and_cluster_bootstrap", {})
+            .get("main_1260_rollout_cluster_bootstrap", {})
+            .get("pooled_occluded_3regimes_108ep_cluster_bootstrap", {})
+        )
+        vs_ref = pooled_cb.get("vs_reference", {})
+        if vs_ref:
+            n_clusters_verified = int(pooled_cb.get("n_task_clusters", 12))
+            cb_pvals = [
+                float(v["cluster_bootstrap_two_sided_holm_p"])
+                for v in vs_ref.values()
+                if "cluster_bootstrap_two_sided_holm_p" in v
+            ]
+            sf_pvals = [
+                float(v["exact_cluster_signflip_holm_p"])
+                for v in vs_ref.values()
+                if "exact_cluster_signflip_holm_p" in v
+            ]
+            if cb_pvals:
+                cluster_holm_max = max(cb_pvals)
+            if sf_pvals:
+                signflip_holm_max = max(sf_pvals)
 
     regimes = [r for r in CANONICAL_REGIME_ORDER if r in overall]
     for r in overall.keys():
@@ -1026,12 +1061,19 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
             capthick=0.75,
             zorder=5,
         )
-        # Annotate exact SR on hero bars (and check McNemar significance vs best baseline)
+        # Annotate exact SR on hero bars (and check McNemar / Cluster-Bootstrap significance)
         if is_hero:
             for ri, (bx, bv, hi_e) in enumerate(zip(xs, sr_mat[mi], err_hi[mi])):
                 reg = plot_regimes[ri]
                 sig_str = ""
-                if reg != "stress_mean":
+                if reg == "stress_mean" and cluster_holm_max is not None:
+                    if cluster_holm_max < 0.001:
+                        sig_str = "***"
+                    elif cluster_holm_max < 0.01:
+                        sig_str = "**"
+                    elif cluster_holm_max < 0.05:
+                        sig_str = "*"
+                elif reg != "stress_mean":
                     entry = overall[reg].get(mkey, {})
                     pvals = entry.get("mcnemar_exact_p_vs_baselines", {})
                     if pvals and bv > 0:
@@ -1062,6 +1104,36 @@ def generate_fig4_pi05_libero_pro(round4_path: Path, out_dir: Path, dpi: int = 3
                     color=COLORS["spnw_dark"],
                     zorder=6,
                 )
+                if reg == "stress_mean" and cluster_holm_max is not None:
+                    badge_lines = [f"Cluster-Boot Holm $p = {cluster_holm_max:.4f}$"]
+                    if signflip_holm_max is not None:
+                        badge_lines.append(
+                            f"Exact $2^{{{n_clusters_verified}}}$ Sign-Flip Holm $p \\leq {signflip_holm_max:.4f}$"
+                        )
+                    ax.annotate(
+                        "\n".join(badge_lines),
+                        xy=(bx, min(105.0, y_txt + 5.2)),
+                        xytext=(group_x[-2] + 0.42, 101.0),
+                        fontsize=6.45,
+                        fontweight="bold",
+                        color=COLORS["spnw_dark"],
+                        ha="center",
+                        va="center",
+                        bbox=dict(
+                            boxstyle="round,pad=0.25",
+                            facecolor="white",
+                            edgecolor=COLORS["spnw"],
+                            lw=0.9,
+                            alpha=0.97,
+                        ),
+                        arrowprops=dict(
+                            arrowstyle="->",
+                            color=COLORS["spnw_dark"],
+                            lw=1.0,
+                            connectionstyle="arc3,rad=-0.16",
+                        ),
+                        zorder=8,
+                    )
 
     n_suites = len(per_suite)
     ep_str = f"N={next(iter(totals_per_cell))} ep/cell" if len(totals_per_cell) == 1 else f"N={min(totals_per_cell)}–{max(totals_per_cell)} ep/cell"
@@ -1121,7 +1193,13 @@ def parse_args() -> argparse.Namespace:
         "--round4_json",
         type=str,
         default=None,
-        help="Optional path to Round 4 LIBERO-PRO + frozen pi_0.5 JSON; generates fig4_pi05_libero_pro.{pdf,png} when provided.",
+        help="Optional path to Round 4 LIBERO-PRO + frozen pi_0.5 JSON (defaults to <traces_dir>/a100_libero_pro_pi05_round4b_v47_4suite.json if present).",
+    )
+    p.add_argument(
+        "--v50_json",
+        type=str,
+        default=None,
+        help="Optional path to v5.0 closure JSON containing 12-task-cluster hierarchical bootstrap stats (defaults to <traces_dir>/a100_icml2027_v50_closure.json if present).",
     )
     p.add_argument("--dpi", type=int, default=300, help="Raster DPI for PNG outputs (default: 300)")
     return p.parse_args()
@@ -1144,12 +1222,19 @@ def main() -> None:
     outputs.extend(generate_fig2_wan5b(traces_dir / "a100_wan22_5b_deep_ablations.json", out_dir, dpi=args.dpi))
     outputs.extend(generate_fig3_libero_r3(traces_dir / "a100_libero_closedloop_round3_v44.json", out_dir, dpi=args.dpi))
 
-    if args.round4_json:
-        fig4_res = generate_fig4_pi05_libero_pro(Path(args.round4_json), out_dir, dpi=args.dpi)
+    r4_cand = Path(args.round4_json) if args.round4_json else (traces_dir / "a100_libero_pro_pi05_round4b_v47_4suite.json")
+    v50_cand = Path(args.v50_json) if args.v50_json else (traces_dir / "a100_icml2027_v50_closure.json")
+    if r4_cand.is_file():
+        fig4_res = generate_fig4_pi05_libero_pro(
+            r4_cand,
+            out_dir,
+            dpi=args.dpi,
+            v50_path=v50_cand if v50_cand.is_file() else None,
+        )
         if fig4_res is not None:
             outputs.extend(fig4_res)
     else:
-        print("[Fig 4] Skipped (--round4_json not provided).")
+        print(f"[Fig 4] Skipped (round4 JSON not found at {r4_cand}).")
 
     print("\n[Summary] Generated figure files:")
     for p in outputs:

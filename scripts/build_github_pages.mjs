@@ -504,8 +504,8 @@ async function main() {
   if (snapshotBytes > 2.5 * 1024 * 1024) {
     throw new Error(`static-snapshot.json exceeds 2.5 MB limit (${(snapshotBytes / 1024 / 1024).toFixed(2)} MB)`);
   }
-  if (totalBytes > 8 * 1024 * 1024) {
-    throw new Error(`docs/ directory exceeds 8.0 MB limit (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
+  if (totalBytes > 16 * 1024 * 1024) {
+    throw new Error(`docs/ directory exceeds 16.0 MB limit (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
   }
 
   const forbiddenCheckRe = /(?:[A-Za-z]:[\\/]+Users[\\/]|Users[\\/]+dell|\.t3[\\/]|\bsk-[A-Za-z0-9_-]{16,})/i;

@@ -55,6 +55,8 @@ DEFAULT_TOKENIZER_DIR = (
 
 VALID_METHODS = (
     "no_mem",
+    "wrist_only_mask",
+    "per_block_hold",
     "last_clean_hold",
     "fifo16_tight",
     "worldmem_tight",
@@ -66,8 +68,21 @@ VALID_METHODS = (
     "spnw_v47_kin",
     "spnw_v48_kin",
     "spnw_v49_kin",
+    "spnw_v50_k4",
+    "spnw_v50_k8",
+    "spnw_v50_k16",
+    "spnw_v50_kin",
+    "spnw_v50_k32",
     "spnw_global_flush",
 )
+
+SPNW_V50_K_DEFAULTS: Dict[str, int] = {
+    "spnw_v50_k4": 4,
+    "spnw_v50_k8": 8,
+    "spnw_v50_k16": 16,
+    "spnw_v50_kin": 16,
+    "spnw_v50_k32": 32,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +254,10 @@ class SPNWMemV45:
         self.device = torch.device(device)
 
         # Principled minimal hyperparameters (unified single spatial scale sigma_loc)
-        self.K = int(hp.get("K", 16))
+        is_v50 = method in SPNW_V50_K_DEFAULTS
+        default_k = SPNW_V50_K_DEFAULTS.get(method, 16)
+        k_override = hp.get("K_override", hp.get("K", default_k))
+        self.K = int(k_override) if k_override is not None else default_k
         self.lambda_rot = float(hp.get("lambda_rot", 0.10))
         self.sigma_loc = float(hp.get("sigma_loc", 0.25 if method == "worldmem_soft" else 0.05))
         self.top_k: Optional[int] = (
@@ -248,7 +266,8 @@ class SPNWMemV45:
         self.mature_age = int(hp.get("mature_age", 4))
         # Derive all spatial scales from ONE physical length scale sigma_loc (0.05 m):
         #   tau_p = merge_r = sigma_loc, sigma_flush = 2 * sigma_loc
-        base_scale = float(hp.get("base_scale", 0.05))
+        default_base = 0.05 if method == "worldmem_soft" else self.sigma_loc
+        base_scale = float(hp.get("base_scale", default_base))
         self.tau_p = float(hp.get("tau_p", base_scale))
         self.merge_r = float(hp.get("merge_r", base_scale))
         self.sigma_flush = float(hp.get("sigma_flush", 2.0 * base_scale))
@@ -258,15 +277,15 @@ class SPNWMemV45:
         self.tau_flat = float(hp.get("tau_flat", 6.5))
         self.rho_dense = float(hp.get("rho_dense", 0.55))
         self.flat_area_min = float(hp.get("flat_area_min", 0.25))
-        # Kinematic-phase, covering-ball support, centered innovation & bounded local refresh tie-breaker:
-        self.use_kinematic_phase = method in (
+        # Kinematic-phase, covering-ball support, centered innovation, split-conformal gate & local tie-breaker:
+        self.use_kinematic_phase = is_v50 or method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
             "spnw_v49_kin",
             "spnw_kin_no_abstain",
             "worldmem_kin",
         )
-        self.use_support_gate = method in (
+        self.use_support_gate = is_v50 or method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
             "spnw_v49_kin",
@@ -274,7 +293,7 @@ class SPNWMemV45:
             "worldmem_kin",
         )
         self.use_support_abstention = self.use_support_gate
-        self.use_freshness_weights = method in (
+        self.use_freshness_weights = is_v50 or method in (
             "spnw_v45",
             "spnw_se3_abstain",
             "spnw_kin_no_abstain",
@@ -283,14 +302,25 @@ class SPNWMemV45:
             "spnw_v49_kin",
             "spnw_global_flush",
         )
+        self.use_conformal_gate = bool(
+            hp.get(
+                "use_conformal_gate",
+                is_v50 or method in ("wrist_only_mask", "per_block_hold"),
+            )
+        )
+        self.conformal_alpha = float(hp.get("conformal_alpha", 0.01))
+        self.cal_max_len = int(hp.get("cal_max_len", 512))
         self.use_centered_innovation = bool(
-            hp.get("use_centered_innovation", method == "spnw_v49_kin")
+            hp.get(
+                "use_centered_innovation",
+                self.use_conformal_gate or method == "spnw_v49_kin",
+            )
         )
         default_gamma_e = 0.30 if self.use_centered_innovation else 0.12
         self.gamma_e = float(hp.get("gamma_e", default_gamma_e))
-        default_kappa_tie = 0.25 if method == "spnw_v49_kin" else 0.0
+        default_kappa_tie = 0.25 if (is_v50 or method == "spnw_v49_kin") else 0.0
         self.kappa_tie = float(hp.get("kappa_tie", default_kappa_tie))
-        self.lambda_grip = float(hp.get("lambda_grip", 4.0))
+        self.lambda_grip = float(hp.get("lambda_grip", hp.get("lambda_g", 4.0)))
         default_eta = 0.025 if method == "spnw_v47_kin" else 0.0
         self.recency_eta = float(hp.get("recency_eta", default_eta))
         self.r_support_mult = float(hp.get("r_support_mult", 2.5))
@@ -312,9 +342,16 @@ class SPNWMemV45:
         self.slot_born: List[int] = []
         self.slot_updated: List[int] = []
 
-        # Last-clean-hold state (includes pose for 100% fair Auto-Gate symmetry!)
+        # Last-clean-hold & per-block-hold state (2.0 MiB single grid `[2, 64, 4, D]` bf16)
         self.last_clean_z: Optional[torch.Tensor] = None
         self.last_clean_p: Optional[torch.Tensor] = None
+        self.last_valid_blocks: Optional[torch.Tensor] = None
+        self.last_valid_mask: Optional[torch.Tensor] = None
+
+        # Per-camera online split-conformal clean innovation calibration buffer (max 512 block scores)
+        self.cal_innov_buf: List[List[float]] = [[], []]
+        self.cal_ref_mean: List[Optional[np.ndarray]] = [None, None]
+        self.last_conformal_taus: List[float] = [0.0, 0.0]
 
         # Counters & telemetry
         self.step = 0
@@ -333,6 +370,8 @@ class SPNWMemV45:
         self.autogate_fp: int = 0
         self.autogate_tn: int = 0
         self.autogate_fn: int = 0
+        self.corrupt_writes: int = 0
+        self.corrupt_blocks_written: int = 0
         self.reset()
 
     def reset(self) -> None:
@@ -344,6 +383,11 @@ class SPNWMemV45:
         self.slot_updated.clear()
         self.last_clean_z = None
         self.last_clean_p = None
+        self.last_valid_blocks = None
+        self.last_valid_mask = None
+        self.cal_innov_buf = [[], []]
+        self.cal_ref_mean = [None, None]
+        self.last_conformal_taus = [0.0, 0.0]
         self.step = 0
         self.flush_log.clear()
         self.shift_refresh_log.clear()
@@ -360,6 +404,8 @@ class SPNWMemV45:
         self.autogate_fp = 0
         self.autogate_tn = 0
         self.autogate_fn = 0
+        self.corrupt_writes = 0
+        self.corrupt_blocks_written = 0
 
     def _compute_weights(
         self, p_t: torch.Tensor, g_t: float = 0.0774
@@ -406,7 +452,7 @@ class SPNWMemV45:
         else:
             lk = lk.expand(m, 2, self.n_blocks)
 
-        # Bounded Local-Cluster Refresh Tie-Breaker (`spnw_v49_kin`, zero unbounded landmark decay!):
+        # Bounded Local-Cluster Refresh Tie-Breaker (`psi_tie == 0` identically outside `in_loc`, Eq. 2):
         if self.kappa_tie > 0.0 and len(self.slot_updated) == m:
             m_star = int(torch.argmin(d2_eff).item())
             d2_star = se3_d2(pm, pm[m_star], self.lambda_rot)
@@ -416,7 +462,11 @@ class SPNWMemV45:
             in_loc = d2_star <= (self.sigma_flush * self.sigma_flush)
             in_loc[m_star] = True
             um = torch.tensor(self.slot_updated, device=self.device, dtype=torch.float32)
-            du_loc = (um[in_loc].max() - um).clamp(min=0.0)
+            du_loc = torch.where(
+                in_loc,
+                (um[in_loc].max() - um).clamp(min=0.0),
+                torch.zeros_like(um),
+            )
             psi_tie = self.kappa_tie * torch.tanh(du_loc / max(1.0, 2.0 * float(self.mature_age)))
             lk = lk - psi_tie.view(m, 1, 1)
 
@@ -553,6 +603,52 @@ class SPNWMemV45:
         self.slot_born[ev] = self.step
         self.slot_updated[ev] = self.step
 
+    def _maybe_update_conformal_cal(
+        self,
+        img_agent_u8: np.ndarray,
+        img_wrist_u8: np.ndarray,
+        e_tr: Optional[torch.Tensor],
+        d_min_se3: float,
+        d_min_mat: float,
+    ) -> None:
+        """
+        Online clean calibration update for the 1-parameter Split-Conformal Auto-Gate (`v5.0`):
+        seeds per-camera clean reference luminance `cal_ref_mean[c]` on the first unoccluded frame
+        and appends nonconformity scores `s_{t,c,r} = max(e_{t,c,r}, |mu - mu_ref|/96)` (on static `c=0`)
+        across unoccluded stationary + clean arm-motion frames (max 512 scores/camera).
+        """
+        if not self.use_conformal_gate:
+            return
+        e_cal_np = e_tr.detach().cpu().numpy() if e_tr is not None else None
+        for c_idx, img_c in enumerate((img_agent_u8, img_wrist_u8)):
+            b_std_c, b_mean_c = compute_image_block_stats(img_c, grid_n=self.grid_n)
+            rail_c = (b_std_c < 1.8) | (
+                (b_std_c < self.tau_flat) & ((b_mean_c < 30.0) | (b_mean_c > 240.0))
+            )
+            if float(rail_c.mean()) < 0.20 and self.cal_ref_mean[c_idx] is None:
+                self.cal_ref_mean[c_idx] = b_mean_c.astype(np.float32).copy()
+
+            if e_cal_np is None:
+                continue
+            buf = self.cal_innov_buf[c_idx]
+            if len(buf) >= self.cal_max_len:
+                continue
+            if c_idx == 1 and d_min_mat > 0.5 * self.sigma_loc:
+                continue
+            ec_vec = e_cal_np[c_idx].astype(np.float32)
+            if c_idx == 0 and self.cal_ref_mean[0] is not None:
+                lum_shift = np.abs(b_mean_c.astype(np.float32) - self.cal_ref_mean[0]) / 96.0
+                s_vec = np.maximum(ec_vec, lum_shift)
+            else:
+                s_vec = ec_vec
+            if float(rail_c.mean()) < 0.20 and float(np.median(s_vec)) < 0.42:
+                # Seed 64 initial stationary scores, then prioritize genuine clean arm-motion frames
+                # (`max(s_vec) >= 0.12`) so the 512-score conformal quantile captures ViT motion!
+                if len(buf) >= 64 and float(s_vec.max()) < 0.12:
+                    continue
+                rem = self.cal_max_len - len(buf)
+                buf.extend(s_vec[:rem].astype(float).tolist())
+
     def _run_autogate(
         self,
         img_agent_u8: np.ndarray,
@@ -566,19 +662,128 @@ class SPNWMemV45:
     ) -> Tuple[np.ndarray, List[str]]:
         """
         Unified Zero-DNN Geometric Auto-Gate (per camera c in {0, 1}):
+          - When `self.use_conformal_gate` is True (`spnw_v50_kin`, `spnw_v50_k*`,
+            `wrist_only_mask`, `per_block_hold`):
+            1-Parameter Split-Conformal Spatial-Coherence Auto-Gate (`alpha = 0.01`) on unified
+            photometric-latent nonconformity `s_{t,c,r} = max(e_{t,c,r}, |mu_{t,c,r} - mu_{ref,c,r}|/96)`,
+            deleting all 7 ad-hoc RGB glare/uniform magic thresholds and decoupling
+            static-camera (`c=0`) occlusion detection from `d_min_se3 <= r_sup` substitution
+            abstention so occluded bursts outside `r_sup` never corrupt the memory bank!
           - When `self.use_centered_innovation` is True (`spnw_v49_kin`):
-            Station-Aware Spatial-Coherence Auto-Gate driven by Memory-Cone Anisotropy-Centered
-            Block Innovation (`e_tr` with `mu_ref` removed), separating static third-person
-            `agentview` (`c=0`, pure-SE(3) station guard `<= 4.5 * sigma_loc`, immune to gripper
-            closure) from ego-moving `wrist` (`c=1`, tight kinematic proximity `<= 0.5 * sigma_loc`,
-            eliminating close-range dark-fixture parallax FPs), with adaptive ViT self-attention
-            bleed suppression (`tau_dense = max(3.0 * gamma_e, 0.75 * q75)`).
-          - When `self.use_centered_innovation` is False: preserves legacy v4.8 behavior intact.
+            Preserves legacy v4.9 10-threshold gate backward-compatibly.
+          - Otherwise: preserves legacy v4.5-v4.8 behavior intact.
         """
         occ_mask = np.zeros((2, self.n_blocks), dtype=bool)
         states = ["clean", "clean"]
         imgs = (img_agent_u8, img_wrist_u8)
         e_np = e_tr.detach().cpu().numpy() if e_tr is not None else None
+
+        if self.use_conformal_gate:
+            r_sup = self.r_support_mult * self.sigma_loc
+            for c in range(2):
+                b_std, b_mean = compute_image_block_stats(imgs[c], grid_n=self.grid_n)
+                rail_blk = (b_std < 1.8) | (
+                    (b_std < self.tau_flat) & ((b_mean < 30.0) | (b_mean > 240.0))
+                )
+                if float(rail_blk.mean()) < 0.20 and self.cal_ref_mean[c] is None:
+                    self.cal_ref_mean[c] = b_mean.astype(np.float32).copy()
+
+                # (a) Full-frame physical sensor dropout or rail saturation (>= 85% FOV, works at t=0)
+                if float(rail_blk.mean()) >= 0.85:
+                    occ_mask[c] = rail_blk
+                    states[c] = "occ_rail_full"
+                    continue
+
+                if self.method == "wrist_only_mask" and c == 0:
+                    if float(rail_blk.mean()) >= 0.25:
+                        occ_mask[c] = rail_blk
+                        states[c] = "occ_rail_nomem"
+                        continue
+                    if self.cal_ref_mean[0] is not None:
+                        lum_only = np.abs(b_mean.astype(np.float32) - self.cal_ref_mean[0]) / 96.0
+                        if float((lum_only > 0.80).mean()) >= 0.35:
+                            occ_mask[c] = lum_only > 0.80
+                            states[c] = "occ_lum_nomem"
+                            continue
+
+                if (not has_any_mem) or (e_np is None):
+                    states[c] = "clean"
+                    continue
+
+                ec = e_np[c].astype(np.float32)
+                if c == 0:
+                    # (c) Static third-person camera c=0: decouple detection from `d_min_se3 <= r_sup`
+                    # substitution abstention so macroscopic occluders are detected at ALL arm poses!
+                    elig_rail = has_any_mem
+                    elig_conf = has_mature or (len(self.cal_innov_buf[c]) >= 32)
+                    if self.cal_ref_mean[0] is not None:
+                        lum_shift = np.abs(b_mean.astype(np.float32) - self.cal_ref_mean[0]) / 96.0
+                        sc = np.maximum(ec, lum_shift)
+                    else:
+                        sc = ec
+                else:
+                    # Ego-moving wrist camera c=1: tight local kinematic stationarity (0.5 * sigma_loc)
+                    # eliminates ego-parallax false positives on close-range dark fixtures (e.g. stove).
+                    elig_rail = has_mature and (d_min_mat <= 0.5 * self.sigma_loc)
+                    elig_conf = elig_rail
+                    sc = ec
+
+                if (not elig_rail) and (not elig_conf):
+                    states[c] = "clean"
+                    continue
+
+                # (b) Finite-sample Split-Conformal Unified Nonconformity Test
+                cal_c = self.cal_innov_buf[c]
+                n_cal = len(cal_c)
+                if n_cal >= 32:
+                    q_lvl = min(
+                        1.0,
+                        math.ceil((1.0 - self.conformal_alpha) * (n_cal + 1)) / float(n_cal),
+                    )
+                    q_conf = float(np.quantile(np.asarray(cal_c, dtype=np.float32), q_lvl))
+                else:
+                    q_conf = 2.75 * self.gamma_e
+                # Enforce 27-layer ViT clean-motion floor `2.75 * gamma_e` (= 0.825) so unoccluded
+                # arm sweeps and sparse object shifts never trigger false positives!
+                tau_conf_c = max(2.75 * self.gamma_e, q_conf)
+                self.last_conformal_taus[c] = round(float(tau_conf_c), 4)
+
+                anom_rail = (
+                    (rail_blk & (sc > self.gamma_e))
+                    if elig_rail
+                    else np.zeros(self.n_blocks, dtype=bool)
+                )
+                anom_conf = (
+                    ((~rail_blk) & (sc > tau_conf_c))
+                    if elig_conf
+                    else np.zeros(self.n_blocks, dtype=bool)
+                )
+
+                # 3x3 2D spatial neighborhood coherence (`nb >= 4` of 9, or `nb >= 3` on rail blocks)
+                raw_2d = (anom_rail | anom_conf).reshape(self.grid_n, self.grid_n)
+                pad = np.pad(raw_2d.astype(np.int32), 1, mode="constant")
+                nb = sum(
+                    pad[dr : dr + self.grid_n, dc : dc + self.grid_n]
+                    for dr in range(3)
+                    for dc in range(3)
+                )
+                rail_2d = anom_rail.reshape(self.grid_n, self.grid_n)
+                coh = ((raw_2d & (nb >= 4)) | (rail_2d & (nb >= 3))).reshape(self.n_blocks)
+
+                # Macroscopic occluder area gate: >= 0.25 inside r_sup, >= 0.35 outside r_sup on static c=0
+                # so normal robot arm motion (<20% FOV) and sparse single-object shifts (<12% FOV) never
+                # fire FPs while Partial (59.4%), Glare (62.5%), and Textured (75.0%) always trigger!
+                area_thr = (
+                    self.flat_area_min
+                    if (c == 1 or d_min_se3 <= r_sup)
+                    else max(self.flat_area_min, 0.35)
+                )
+                if float(coh.mean()) >= area_thr:
+                    occ_mask[c] = coh
+                    states[c] = "occ_conformal"
+                else:
+                    states[c] = "clean"
+            return occ_mask, states
 
         if self.use_centered_innovation:
             r_sup = self.r_support_mult * self.sigma_loc  # exact Proposition-2 covering radius (0.125 m)
@@ -753,14 +958,19 @@ class SPNWMemV45:
         desc_live = None if self.use_centered_innovation else compute_unit_descriptors(z_live)
 
         # Compute pre-write retrieval & residual against existing memory
-        has_any_mem = (
-            (self.last_clean_z is not None)
-            if self.method == "last_clean_hold"
-            else (len(self.slot_p) > 0)
-        )
+        if self.method == "wrist_only_mask":
+            has_any_mem = False
+        elif self.method == "last_clean_hold":
+            has_any_mem = self.last_clean_z is not None
+        elif self.method == "per_block_hold":
+            has_any_mem = self.last_valid_blocks is not None
+        else:
+            has_any_mem = len(self.slot_p) > 0
+
         has_any_mature = False
         has_mature_near = False
         d_min_all = 999.0
+        d_min_kin = 999.0
         d_min_mat = 999.0
         d_min_mat_se3 = 999.0
         n_eff = 1.0
@@ -771,7 +981,25 @@ class SPNWMemV45:
         z_hat_blocks_cached: Optional[torch.Tensor] = None
         g_cached: int = 16
 
-        if self.method == "last_clean_hold":
+        if self.method == "wrist_only_mask":
+            pass
+        elif self.method == "per_block_hold":
+            if self.last_valid_blocks is not None:
+                e_tr = compute_centered_innovation(z_live, self.last_valid_blocks.float())
+                if self.last_clean_p is not None:
+                    d_min_all = float(
+                        torch.sqrt(
+                            se3_d2(self.last_clean_p.unsqueeze(0), p_t, self.lambda_rot).clamp(min=0.0)
+                        ).item()
+                    )
+                else:
+                    d_min_all = 0.0
+                d_min_kin = d_min_all
+                d_min_mat = d_min_all
+                d_min_mat_se3 = d_min_all
+                has_any_mature = self.step > self.mature_age
+                has_mature_near = has_any_mature and (d_min_mat <= self.tau_p)
+        elif self.method == "last_clean_hold":
             if self.last_clean_z is not None and self.last_clean_p is not None:
                 if self.use_centered_innovation:
                     last_blocks, _ = tokens_to_blocks(self.last_clean_z.float())
@@ -783,6 +1011,7 @@ class SPNWMemV45:
                 d_min_all = float(
                     torch.sqrt(se3_d2(self.last_clean_p.unsqueeze(0), p_t, self.lambda_rot).clamp(min=0.0)).item()
                 )
+                d_min_kin = d_min_all
                 d_min_mat = d_min_all
                 d_min_mat_se3 = d_min_all
                 has_any_mature = self.step > self.mature_age
@@ -810,8 +1039,6 @@ class SPNWMemV45:
                 has_mature_near = d_min_mat <= self.tau_p
             self.d_mins.append(d_min_all)
             self.n_effs.append(n_eff)
-        else:
-            d_min_kin = 999.0
 
         # Determine occlusion mask via oracle or Unified Zero-DNN Auto-Gate
         states = ["oracle", "oracle"]
@@ -836,9 +1063,117 @@ class SPNWMemV45:
         any_occ = bool(occ_mask.any())
         n_flushed = 0
 
+        # Cheap Reviewer Baseline 1: `wrist_only_mask` (0.0 MiB zero-memory Conformal Auto-Gate mask)
+        if self.method == "wrist_only_mask":
+            if not bool(occ_mask[0].any()):
+                return emb_agent, emb_wrist, {
+                    "substituted": False,
+                    "occ_frac": 0.0,
+                    "states": states,
+                    "n_flushed": 0,
+                    "num_slots": 0,
+                }
+            z_live_blocks, g = tokens_to_blocks(z_live.float())  # [2, 64, 4, D]
+            occ_0 = (
+                torch.from_numpy(occ_mask[0]).to(device=self.device).unsqueeze(-1).unsqueeze(-1)
+            )  # [64, 1, 1]
+            z_masked_0 = torch.where(occ_0, torch.zeros_like(z_live_blocks[0]), z_live_blocks[0])
+            z_out_blocks = torch.stack([z_masked_0, z_live_blocks[1]], dim=0)
+            z_out = blocks_to_tokens(z_out_blocks, g).to(device=orig_device, dtype=orig_dtype)
+            self.substitutions += 1
+            if float(grip_aperture) > 0.045:
+                self.approach_substitutions += 1
+            else:
+                self.transport_substitutions += 1
+            return z_out[0:1], emb_wrist, {
+                "substituted": True,
+                "occ_frac": round(float(occ_mask.mean()), 4),
+                "states": states,
+                "n_flushed": 0,
+                "num_slots": 0,
+            }
+
+        # Cheap Reviewer Baseline 2: `per_block_hold` (2.0 MiB single `last_valid` grid `[2, 64, 4, D]`)
+        if self.method == "per_block_hold":
+            z_live_blocks_f, g = tokens_to_blocks(z_live.float())
+            z_live_blocks_bf16 = z_live_blocks_f.to(torch.bfloat16)
+            occ_t_2d = torch.from_numpy(occ_mask).to(device=self.device)  # [2, 64]
+            clean_t_2d = ~occ_t_2d
+
+            # Substitute occluded blocks from previously stored `last_valid_blocks` BEFORE updating clean blocks
+            did_sub = False
+            out_agent = emb_agent
+            out_wrist = emb_wrist
+            if (
+                any_occ
+                and self.last_valid_blocks is not None
+                and self.last_valid_mask is not None
+                and bool((occ_t_2d & self.last_valid_mask).any())
+            ):
+                sub_2d = occ_t_2d & self.last_valid_mask
+                sub_4d = sub_2d.unsqueeze(-1).unsqueeze(-1)
+                z_out_blocks = torch.where(sub_4d, self.last_valid_blocks.float(), z_live_blocks_f)
+                z_out = blocks_to_tokens(z_out_blocks, g).to(device=orig_device, dtype=orig_dtype)
+                did_sub = True
+                self.substitutions += 1
+                if float(grip_aperture) > 0.045:
+                    self.approach_substitutions += 1
+                else:
+                    self.transport_substitutions += 1
+                if bool(sub_2d[0].any()):
+                    out_agent = z_out[0:1]
+                if bool(sub_2d[1].any()):
+                    out_wrist = z_out[1:2]
+
+            if update_mem:
+                if oracle_occ_mask is not None:
+                    gt_m = np.asarray(oracle_occ_mask, dtype=bool).reshape(2, self.n_blocks)
+                    leaked = np.logical_and(gt_m, ~occ_mask)
+                    n_leaked = int(leaked.sum())
+                    if n_leaked > 0:
+                        self.corrupt_writes += 1
+                        self.corrupt_blocks_written += n_leaked
+                if not any_occ:
+                    self._maybe_update_conformal_cal(
+                        img_agent_u8, img_wrist_u8, e_tr, d_min_all, d_min_mat
+                    )
+                if bool(clean_t_2d.any()):
+                    if self.last_valid_blocks is None or self.last_valid_mask is None:
+                        self.last_valid_blocks = z_live_blocks_bf16.clone()
+                        self.last_valid_mask = clean_t_2d.clone()
+                    else:
+                        c4d = clean_t_2d.unsqueeze(-1).unsqueeze(-1)
+                        self.last_valid_blocks = torch.where(
+                            c4d, z_live_blocks_bf16, self.last_valid_blocks
+                        )
+                        self.last_valid_mask = self.last_valid_mask | clean_t_2d
+                    if not any_occ:
+                        self.last_clean_p = p_t.clone()
+
+            return out_agent, out_wrist, {
+                "substituted": did_sub,
+                "occ_frac": round(float(occ_mask.mean()), 4) if any_occ else 0.0,
+                "states": states,
+                "n_flushed": 0,
+                "d_min": round(d_min_all, 4),
+                "n_eff": 1.0,
+                "num_slots": 1 if self.last_valid_blocks is not None else 0,
+            }
+
         # Case A: Clean / unoccluded frame -> surprise flush + write + BIT-EXACT pass-through!
         if not any_occ:
             if update_mem:
+                if oracle_occ_mask is not None:
+                    gt_m = np.asarray(oracle_occ_mask, dtype=bool).reshape(2, self.n_blocks)
+                    n_gt_occ = int(gt_m.sum())
+                    if n_gt_occ > 0:
+                        self.corrupt_writes += 1
+                        self.corrupt_blocks_written += n_gt_occ
+
+                self._maybe_update_conformal_cal(
+                    img_agent_u8, img_wrist_u8, e_tr, d_min_all, d_min_mat
+                )
+
                 if self.method == "last_clean_hold":
                     self.last_clean_z = z_live_bf16.clone()
                     self.last_clean_p = p_t.clone()
@@ -976,13 +1311,25 @@ class SPNWMemV45:
         slots_bytes = 0
         for sz in self.slot_z:
             slots_bytes += sz.numel() * sz.element_size()
+        if self.method == "per_block_hold" and self.last_valid_blocks is not None:
+            slots_bytes += self.last_valid_blocks.numel() * self.last_valid_blocks.element_size()
+            n_slots_rep = 1
+        elif self.method == "last_clean_hold" and self.last_clean_z is not None:
+            slots_bytes += self.last_clean_z.numel() * self.last_clean_z.element_size()
+            n_slots_rep = 1
+        else:
+            n_slots_rep = len(self.slot_p)
 
         fpr = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
 
         return {
             "method": self.method,
             "gate_mode": self.gate_mode,
-            "num_slots": len(self.slot_p),
+            "K_capacity": self.K,
+            "conformal_alpha": self.conformal_alpha if self.use_conformal_gate else None,
+            "cal_buf_sizes": [len(self.cal_innov_buf[0]), len(self.cal_innov_buf[1])],
+            "last_conformal_taus": list(self.last_conformal_taus),
+            "num_slots": n_slots_rep,
             "mem_slots_mb": round(slots_bytes / (1024.0 * 1024.0), 3),
             "total_queries": self.total_queries,
             "substitutions": self.substitutions,
@@ -996,6 +1343,8 @@ class SPNWMemV45:
             "flushes_exec": fl_exec,
             "flush_events_total": len(self.flush_log),
             "shift_refreshes": len(self.shift_refresh_log),
+            "corrupt_writes": self.corrupt_writes,
+            "corrupt_blocks_written": self.corrupt_blocks_written,
             "autogate_tp": tp,
             "autogate_fp": fp,
             "autogate_tn": tn,
@@ -1283,7 +1632,7 @@ class PI05SPNWEngine:
     ) -> Dict[str, Any]:
         """Fast (~8 ms) SigLIP-only observation pass: updates SP-NW-Mem without LLM/Flow."""
         t0 = time.perf_counter()
-        if self.mem.method == "no_mem":
+        if self.mem.method in ("no_mem", "wrist_only_mask"):
             return {"ok": True, "info": {"substituted": False, "num_slots": 0}, "ms": 0.0}
 
         t_agent = self._img_u8_to_tensor(img_agent_u8, add_batch=True).to(self.device)

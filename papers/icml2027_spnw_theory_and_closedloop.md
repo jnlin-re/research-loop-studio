@@ -22,10 +22,10 @@ During execution, two phenomena occur simultaneously:
 ### Retrieval Operator (Log-Domain Per-Region Nadaraya–Watson)
 $$\alpha_{m,r}(p_t) = \frac{w_{m,r}\,\exp\!\left(-\|p_t - p_m\|_W^2 / (2\sigma_k^2)\right)}{\sum_{j=1}^{M_t} w_{j,r}\,\exp\!\left(-\|p_t - p_j\|_W^2 / (2\sigma_k^2)\right)}, \qquad \hat{Z}_t^{(r)}(p_t) = \sum_{m=1}^{M_t} \alpha_{m,r}(p_t)\, Z_m^{(r)}.$$
 
-### Theorem 1 (Manifold Convex-Hull Boundedness vs. Linear Fast-Weight Runge Instability)
-*For every query pose $p_t \in SE(3)$, every region $r \in \{1,\dots,R\}$, and any $w_{m,r} > 0$, $\sum_{m=1}^{M_t} \alpha_{m,r}(p_t) = 1$ and $\alpha_{m,r}(p_t) \ge 0$; hence:*
-$$\hat{Z}_t^{(r)}(p_t) \in \mathrm{conv}\!\left(\{Z_m^{(r)}\}_{m=1}^{M_t}\right), \qquad \|\hat{Z}_t^{(r)}(p_t)\|_2 \le \max_{1 \le m \le M_t} \|Z_m^{(r)}\|_2.$$
-*Conversely, a linear fast-weight Ridge-RLS regressor $\hat{Z}_t^{\text{RLS}} = M_t \phi(p_t)$ with forgetting factor $\gamma_t \in (0, 1)$ satisfies $\|\hat{Z}_t^{\text{RLS}}\|_2 \le \|C_t^{-1}\|_2 \|\phi(p_t)\|_2 \|S_t\|_2$; when a sudden displacement triggers aggressive forgetting ($\gamma_t \ll 1$), effective sample rank drops in unexcited pose directions, amplifying extrapolation error on unseen 6-DoF poses (the empirical 14.51 dB Runge collapse observed in our `v3.1-A` ablation).*
+### Theorem 1 (Local Cluster Convex-Hull Boundedness vs. Ill-Conditioned Linear Fast-Weight Extrapolation)
+*For every query state $k_t \in \mathcal{K} = SE(3) \times \mathcal{G}$, every region $r \in \{1,\dots,R\}$, and any $w_{m,r} > 0$, Cluster-Coherent Top-$k$ retrieval satisfies $\sum_{m \in \mathcal{N}_k^{\mathrm{coh}}} \alpha_{m,r}(k_t) = 1$ and $\alpha_{m,r}(k_t) \ge 0$ within anchor radius $2\sigma_{\mathrm{loc}}$; hence:*
+$$\hat{Z}_t^{(r)}(k_t) \in \mathrm{conv}\!\left(\{Z_m^{(r)}\}_{m \in \mathcal{N}_k^{\mathrm{coh}}(k_t,r)}\right) \subseteq \mathrm{conv}\!\left(\{Z_m^{(r)}\}_{m=1}^{M_t}\right), \qquad \|\hat{Z}_t^{(r)}(k_t)\|_2 \le \max_{1 \le m \le M_t} \|Z_m^{(r)}\|_2.$$
+*Conversely, a linear fast-weight Ridge-RLS regressor $\hat{Z}_t^{\text{RLS}} = S_t C_t^{-1} \phi(k_t)$ with forgetting factor $\gamma_t \in (0, 1)$ and $C_t = \gamma_t C_{t-1} + \phi(k_t)\phi(k_t)^\top + \lambda I$ satisfies $\|\hat{Z}_t^{\text{RLS}}\|_2 \le \|C_t^{-1}\|_2 \|\phi(k_t)\|_2 \|S_t\|_2$ ($\|C_t^{-1}\|_2 \le \lambda^{-1}$); when a sudden displacement triggers aggressive forgetting ($\gamma_t \ll 1$), eigenvalues along unexcited kinematic directions decay toward the small ridge floor $\lambda \ll 1$, driving $\|C_t^{-1}\|_2 \to \lambda^{-1} \gg 1$ and inducing ill-conditioned $\lambda^{-1}$-amplified out-of-hull linear extrapolation on unseen poses (the empirical 14.51 dB collapse observed in our `v3.1-A` ablation).*
 
 ### Theorem 2 (Covering-Radius & Non-Stationary Patch-Drift Tracking Bound)
 *Assume:*
@@ -151,3 +151,21 @@ Evaluated across 10 real `LIBERO-10 + LIBERO-Spatial` wrist-camera trajectories 
   - **`LIBERO-Spatial`**: **`77.8%`** (vs `No-Mem 70.4%`, `Pure SE(3) 40.7%`, `WorldMem 37.0%`).
   - **`LIBERO-Object` (6-Object Clutter)**: **`66.7%`** (vs `No-Mem 18.5%` — **3.6×**, `WorldMem 33.3%`).
   - **`LIBERO-Goal`**: **`63.0%`** (vs `WorldMem 51.9%`, `No-Mem 48.1%`).
+- **Cluster-Robust Statistical Verification (`B=10,000` 12-Task-Cluster Hierarchical Bootstrap & Exact $2^{12}=4,096$ Cluster Sign-Flip)**:
+  - Across all 6 baselines on the 1,260-rollout main benchmark (`N=108` stress rollouts/method across 12 independent task clusters), `SP-NW-Kin` (`73.1%`, 12-task cluster-bootstrap 95% CI `[61.1, 84.3]%`) achieves **Cluster-Bootstrap Holm-Bonferroni $p = 0.0012$** and **Exact $2^{12}$ Cluster Sign-Flip Holm-Bonferroni $p \le 0.0078$** (`0.0029` vs `Global-Flush` `[12:0:0]`, `0.0049` vs `Pure-SE(3)` `[11:0:1]`, `0.0078` vs `No-Mem`, `Last-Clean-Hold`, `FIFO-16`, and `WorldMem`).
+
+---
+
+## 7. Definitive `v5.0-ICML` Closure (`a100_icml2027_v50_closure.json`, 1,817 Total $\pi_{0.5}$ Rollouts)
+
+- **Total Frozen 3.6B $\pi_{0.5}$ Evaluation Scale**: **`1,817` closed-loop rollouts** (`1,260` 4-suite main benchmark + `344` `v4.8` $2{\times}2$ mechanism/4-axis OOD yield + `210` `v5.0` held-out crossover/conformal/sensitivity rollouts + `3` dual-camera simulator gallery rollouts).
+- **1-Parameter ($\alpha=0.01$) Split-Conformal Spatial-Coherence Auto-Gate & Write-Decoupling (`Block B`, `36 + 6 = 42` rollouts, $0^\circ$ pan)**:
+  - Replaces 7 hand-tuned RGB glare/halo/uniform constants with unified photometric-latent nonconformity $s_{t,0,r} = \max(e_{t,0,r}, |\mu_{t,0,r} - \mu_{\mathrm{ref},0,r}|/96)$ ($s_{t,1,r} = e_{t,1,r}$), finite-sample split-conformal quantile $\hat{q}_{1-\alpha,c}$ ($\alpha=0.01$, floored by $2.75\gamma_e$), and $3{\times}3$ spatial majority coherence, while decoupling pose-global static-camera detection ($\mathcal{O}_{t,0}$ suppressing corrupt writes across all arm poses) from local covering-ball substitution ($d_{\mathcal{K},\min}(k_t) \le r_{\mathrm{sup}} = 0.125\text{ m}$).
+  - Eliminates all memory-write poisoning: **Corrupt Memory Writes drop from `162` (`6,922` blocks in `v4.9`) $\to$ `0` (`0` blocks)**; **4-Task Pooled Multi-Modality Block F1 jumps from `0.384` $\to$ `0.787` (`99.0%` recall; `0.735–0.819` across all 4 tasks including 520-step `LIBERO-10 T0`)**; **`Goal T0` dark-stove clean/PRO wrist FPR stays exact `0.000% / 0.000%`** (`100%` clean SR); and paired fixed-camera ($0^\circ$ pan) 3-modality closed-loop success jumps from **`0.0%` (`0/12`, `v4.9`) and `8.3%` (`1/12`, pixel-box `Oracle-Gate`) $\to$ `41.7%` (`5/12`, Cluster-Bootstrap Holm $p = 0.0080$ and $p = 0.0176$)**.
+- **Held-Out Unseen Tasks (`Tasks 3–4` across all 4 suites), Stationary Camera ($0^\circ$ pan), Sanitized 4-Shift Non-Stationarity, Cheap Baselines & $K$-Sweep Crossover (`Block A`, `128` rollouts, `N=16`/method across 8 unseen task clusters)**:
+  - `Per-Block-Hold` (`2.0 MiB`): **`0.0%`** (`0/16`, Cluster-Bootstrap $p = 0.0460$, `[4:0:4]` tasks).
+  - `WorldMem-Kin` ($K=\infty$, `76.8 MiB` / `38.4` slots): **`6.25%`** (`1/16`, `4,481.0` sim steps/clean traj — drowns in 25 pre-shift ghosts).
+  - `No-Memory` (`0 MiB`) & `Wrist-Only Mask` (`0 MiB`): **`12.5%`** (`2/16`, `0.0%` on `Object` & `Spatial`).
+  - `SP-NW-Kin` $K=4$ (`8.0 MiB`) & $K=8$ (`15.8 MiB`): **`12.5%`** (`2/16`) $\to$ **`SP-NW-Kin` $K=16$ (`30.8 MiB`, Ours): `25.0%` (`4/16`, `50.0%` on unseen 6-object `LIBERO-Object T3/T4`, `4.0×` `WorldMem-Kin` SR and `4.3×` fewer steps/clean traj [`1,041.2` vs `4,481.0`] in `2.5×` smaller slot memory)** $\to$ $K=32$ (`42.9 MiB`): **`25.0%`** (`4/16`, saturating at $K=16$ as predicted by $d_{\mathrm{int}}=1.30$).
+- **1-at-a-Time Hyperparameter Sensitivity (`Block C`, `40` rollouts across 10 configs on unseen `Spatial T3 / Object T3` glare)**:
+  - Across $\sigma_{\mathrm{loc}} \in \{0.03, 0.05, 0.08\}\text{ m}$, $\lambda_g \in \{0, 2, 4, 6\}$, $k \in \{1, 3, 5\}$, $\alpha \in \{0.005, 0.01, 0.05\}$, Conformal Block F1 remains **`0.730–0.801`** with **`0` corrupt writes** everywhere (and tighter $\sigma_{\mathrm{loc}} = 0.03\text{ m}$ reaches **`75.0%`** SR on fine-grained unseen clutter).

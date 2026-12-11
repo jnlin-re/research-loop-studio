@@ -1,0 +1,315 @@
+{
+  "title": "Closed-Loop MuJoCo 3/4-View & Wrist Execution Under 3-Shift Non-Stationarity & Occluded Grasp",
+  "subtitle": "Frozen 3.6B pi_0.5 on Cluttered LIBERO-Object T0 (3 Shifts + Stationary-Cam Side Excursion + 110-Step Cam0 Blackout, seed 18502)",
+  "regime": "LIBERO-Object T0 (3-Shift + Side Excursion, seed 2)",
+  "prompt": "Pick the alphabet soup and place it in the basket",
+  "needs_vertical_flip": false,
+  "true_right_handed_chirality": true,
+  "main_view_camera": "frontview_3q_oblique_512x512",
+  "hero_closeup_png": "/home/linjunnuo/research/outputs/sim_frames/hero_closeups/icml_franka_gripper_grasp_512.png",
+  "method_order": [
+    "no_mem",
+    "worldmem_kin",
+    "spnw_v50_kin"
+  ],
+  "column_headers": [
+    "t0: Initial Pose",
+    "t1: 3rd Shift Re-Obs",
+    "t2: Side Arm Excursion",
+    "t3: Occluded Grasp",
+    "t4: Final Outcome"
+  ],
+  "methods": {
+    "no_mem": {
+      "key": "no_mem",
+      "method": "no_mem",
+      "label": "No-Mem Baseline",
+      "success": false,
+      "failure_mode": "occlusion_blind_miss",
+      "total_steps": 280,
+      "metrics": {
+        "success": false,
+        "steps": 280,
+        "num_slots": 0,
+        "mem_mb": 0.0,
+        "summary_line": "M=0 slots (0 MiB)\nT=280 steps"
+      },
+      "frames": [
+        {
+          "key": "t_init",
+          "label": "Epoch 0 Initial Pose",
+          "step": 0,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_init_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=0 | M=0 (0MB)",
+          "note": "Epoch 0 Initial Pose"
+        },
+        {
+          "key": "t_shift",
+          "label": "3rd Shift (+6.3cm)",
+          "step": 29,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_shift_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_shift_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=29 | M=0 (0MB)",
+          "note": "3rd Shift (+6.3cm)"
+        },
+        {
+          "key": "t_excur",
+          "label": "Side Arm Excursion",
+          "step": 49,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_excur_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_excur_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=49 | M=0 (0MB)",
+          "note": "Side Arm Excursion"
+        },
+        {
+          "key": "t_occ",
+          "label": "Occluded Grasp (Cam0 Blind)",
+          "step": 71,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_occ_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_occ_wrist.png",
+          "agentview_occ_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_occ_agentview_occ.png",
+          "inset_label": "Cam0 Blackout",
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=71 | M=0 (0MB)",
+          "note": "Occluded Grasp (Cam0 Blind)"
+        },
+        {
+          "key": "t_final",
+          "label": "Final Outcome",
+          "step": 280,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_final_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/no_mem/t_final_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=280 | M=0 (0MB)",
+          "note": "Final Outcome"
+        }
+      ]
+    },
+    "worldmem_kin": {
+      "key": "worldmem_kin",
+      "method": "worldmem_kin",
+      "label": "WorldMem-Kin (Unbounded)",
+      "success": false,
+      "failure_mode": "stale_ghost_dilution",
+      "total_steps": 280,
+      "metrics": {
+        "success": false,
+        "steps": 280,
+        "num_slots": 66,
+        "mem_mb": 132.0,
+        "summary_line": "M=66 slots (132 MiB)\nT=280 steps"
+      },
+      "frames": [
+        {
+          "key": "t_init",
+          "label": "Epoch 0 Initial Pose",
+          "step": 0,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_init_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=0 | M=66 (132MB)",
+          "note": "Epoch 0 Initial Pose"
+        },
+        {
+          "key": "t_shift",
+          "label": "3rd Shift (+6.3cm)",
+          "step": 29,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_shift_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_shift_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=29 | M=66 (132MB)",
+          "note": "3rd Shift (+6.3cm)"
+        },
+        {
+          "key": "t_excur",
+          "label": "Side Arm Excursion",
+          "step": 49,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_excur_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_excur_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=49 | M=66 (132MB)",
+          "note": "Side Arm Excursion"
+        },
+        {
+          "key": "t_occ",
+          "label": "Occluded Grasp (Cam0 Blind)",
+          "step": 95,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_occ_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_occ_wrist.png",
+          "agentview_occ_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_occ_agentview_occ.png",
+          "inset_label": "Cam0 Blackout",
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=95 | M=66 (132MB)",
+          "note": "Occluded Grasp (Cam0 Blind)"
+        },
+        {
+          "key": "t_final",
+          "label": "Final Outcome",
+          "step": 280,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_final_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/worldmem_kin/t_final_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=280 | M=66 (132MB)",
+          "note": "Final Outcome"
+        }
+      ]
+    },
+    "spnw_v50_kin": {
+      "key": "spnw_v50_kin",
+      "method": "spnw_v50_kin",
+      "label": "SP-NW-Kin (Ours)",
+      "success": true,
+      "failure_mode": "",
+      "total_steps": 260,
+      "metrics": {
+        "success": true,
+        "steps": 260,
+        "num_slots": 16,
+        "mem_mb": 32.0,
+        "summary_line": "M=16 slots (32 MiB)\nT=260 steps"
+      },
+      "frames": [
+        {
+          "key": "t_init",
+          "label": "Epoch 0 Initial Pose",
+          "step": 0,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_init_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_init_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=0 | M=16 (32MB)",
+          "note": "Epoch 0 Initial Pose"
+        },
+        {
+          "key": "t_shift",
+          "label": "3rd Shift (+6.3cm)",
+          "step": 29,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_shift_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_shift_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=29 | M=16 (32MB)",
+          "note": "3rd Shift (+6.3cm)"
+        },
+        {
+          "key": "t_excur",
+          "label": "Side Arm Excursion",
+          "step": 49,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_excur_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_excur_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=49 | M=16 (32MB)",
+          "note": "Side Arm Excursion"
+        },
+        {
+          "key": "t_occ",
+          "label": "Occluded Grasp (Cam0 Blind)",
+          "step": 66,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_occ_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_occ_wrist.png",
+          "agentview_occ_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_occ_agentview_occ.png",
+          "inset_label": "Cam0 Blackout",
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=66 | M=16 (32MB)",
+          "note": "Occluded Grasp (Cam0 Blind)"
+        },
+        {
+          "key": "t_final",
+          "label": "Final Outcome",
+          "step": 260,
+          "agentview_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_final_agentview.png",
+          "wrist_png": "/home/linjunnuo/research/outputs/sim_frames/icml_spnw/spnw_v50_kin/t_final_wrist.png",
+          "agentview_occ_png": null,
+          "inset_label": null,
+          "resolution": [
+            512,
+            512,
+            3
+          ],
+          "telemetry_str": "t=260 | M=16 (32MB)",
+          "note": "Final Outcome"
+        }
+      ]
+    }
+  }
+}
