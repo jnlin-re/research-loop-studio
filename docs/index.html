@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AutoResearch Loop Studio — 闭环自主研究与故障追踪系统</title>
+  <title>Research Loop Studio — 闭环自主研究与故障追踪系统</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,9 +11,9 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="brand" id="brandHomeTrigger" style="cursor:pointer" title="点击返回工作台总览与 MuJoCo 模拟器实拍画廊">
-        <div class="brand-logo">AR</div>
+        <div class="brand-logo">RL</div>
         <div>
-          <h1>AutoResearch Loop Studio</h1>
+          <h1>Research Loop Studio</h1>
           <p class="brand-sub">多智能体主从协同（1 主协调官 + 6 次智能体，含🎩品味审稿官）· 单卡 A100 80GB · Git Ratchet</p>
         </div>
       </div>
@@ -59,7 +59,7 @@
         <!-- Empty Welcome View -->
         <section id="welcomePane" class="welcome-card">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-            <h2 style="margin-bottom:6px;">欢迎使用 AutoResearch Loop Studio</h2>
+            <h2 style="margin-bottom:6px;">欢迎使用 Research Loop Studio</h2>
             <button id="btnWelcomeBackToRun" class="btn btn-secondary btn-sm hidden">← 返回当前实验监控台</button>
           </div>
           <p>融合 <strong>karpathy/autoresearch</strong>（单一指标 Ratchet 棘轮回滚）、<strong>AI-Scientist / AgentLaboratory</strong>（独立文献调研与闭环分析）及 <strong>RD-Agent</strong>（故障感知反馈）架构。</p>
@@ -391,13 +391,13 @@
                     <div id="runGitMeta" class="git-meta-bar"></div>
                     <div class="git-subhead">主线 Champion 提交 (git log)</div>
                     <div id="runGitCommits" class="git-list"></div>
-                    <div class="git-subhead" style="margin-top:12px;">已归档失败/回滚实验 (refs/autoresearch/failed/*)</div>
+                    <div class="git-subhead" style="margin-top:12px;">已归档失败/回滚实验 (failed-refs/*)</div>
                     <div id="runGitFailedRefs" class="git-list"></div>
                   </div>
 
                   <div class="insp-box" style="margin-top:12px;">
                     <div class="card-header" style="margin-bottom:8px;">
-                      <h4>项目主仓库 Git 管理 (AutoResearch Studio)</h4>
+                      <h4>项目主仓库 Git 管理 (Research Loop Studio)</h4>
                     </div>
                     <div id="projectGitMeta" class="git-meta-bar"></div>
                     <div id="projectGitChanges" class="git-changes"></div>

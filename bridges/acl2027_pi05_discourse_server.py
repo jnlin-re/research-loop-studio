@@ -52,7 +52,9 @@ os.environ["HF_DATASETS_OFFLINE"] = "1"
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import argparse
+import csv
 import difflib
+import hashlib
 import inspect
 import json
 import math
@@ -117,6 +119,15 @@ VALID_METHODS = (
     "v38_prefix_only",
     "v38_retain_neg",
     "v38_hazard_repel",
+    # v3.9-ACL Per-Head Conditional Sink-Free + 2-Hop & Symbolic-Random Ablations:
+    "v39_symbolic_random",
+    "v39_pali_text_sub",
+    "v39_acl_ours",
+    # v3.9-ACL Zero-Decode Cross-Backbone Attention Plug-In (VLA Attentional Amnesia Rescue):
+    "v39_qwen_attn_transport",
+    "v39_qwen_attn_text_sub",
+    "v39_pali3b_attn_transport",
+    "v39_pali3b_attn_text_sub",
 )
 
 
@@ -2143,6 +2154,405 @@ def compute_sink_debiased_coreference(
     }
 
 
+# ---------------------------------------------------------------------------
+# v3.9-ACL Per-Head Conditional Sink-Free Renormalization, 2-Hop Causal
+# Predicate Composition & Surviving X-Bar + Principle-B Pool Factorizer
+# ---------------------------------------------------------------------------
+FROZEN_PARSE_SYNTACTIC_V38_EXPECTED_SHA256 = (
+    "351d51f1c54dc09a64c25ece0d4f964be13a2b8b3e03a638b84297d839f723ce"
+)
+
+
+def get_frozen_parse_syntactic_v38_sha256() -> str:
+    """Compute SHA-256 of `parse_syntactic_v38` source (normalizing CRLF->LF for cross-OS parity)."""
+    src = inspect.getsource(parse_syntactic_v38).replace("\r\n", "\n")
+    return hashlib.sha256(src.encode("utf-8")).hexdigest()
+
+
+def _mcnemar_exact_two_sided_p(hits_a: Sequence[bool], hits_b: Sequence[bool]) -> Tuple[float, int, int]:
+    """Exact two-sided binomial McNemar p-value safe for arbitrary n = b + c (including n > 1024)."""
+    b = sum(1 for a, x in zip(hits_a, hits_b) if bool(a) and (not bool(x)))
+    c = sum(1 for a, x in zip(hits_a, hits_b) if (not bool(a)) and bool(x))
+    n = b + c
+    if n == 0:
+        return 1.0, 0, 0
+    k = min(b, c)
+    tail_num = sum(math.comb(n, i) for i in range(k + 1))
+    pval = min(1.0, float((2 * tail_num) / (1 << n)))
+    return pval, int(b), int(c)
+
+
+def _compute_per_head_sink_free_attention_3d(
+    A_heads_3d: np.ndarray,
+    min_nonsink: float = 0.02,
+    eps: float = 1e-6,
+) -> np.ndarray:
+    """
+    Per-Head Sink-Free Conditional Renormalization BEFORE Head Aggregation (`v3.9-ACL`):
+      `tilde_A_head[m, q, i] = (A[m, q, i] * 1[i >= 1]) / max(1 - A[m, q, 0], eps)`
+    aggregated across active semantic heads `m` where non-sink mass `(1 - A[m, q, 0]) >= min_nonsink`.
+    Puts high-sink sharp referent-tracking heads (which park 90-98% mass on `<bos>` and 2-10% sharply
+    on the true referent) on the exact same conditional simplex `[0, 1]` as diffuse low-sink heads.
+    """
+    if A_heads_3d.ndim != 3 or A_heads_3d.shape[0] == 0:
+        return np.zeros((0, 0), dtype=np.float32)
+    _, L, _ = A_heads_3d.shape
+    if L <= 1:
+        return np.zeros((L, L), dtype=np.float32)
+
+    bos_mass = A_heads_3d[:, :, 0:1].astype(np.float64)  # [M, L, 1]
+    non_sink = 1.0 - bos_mass  # [M, L, 1]
+    tilde_h = np.zeros_like(A_heads_3d, dtype=np.float64)
+    tilde_h[:, :, 1:] = A_heads_3d[:, :, 1:].astype(np.float64) / np.maximum(non_sink, float(eps))
+    tilde_h[:, 0, :] = 0.0
+
+    active_w = (non_sink >= float(min_nonsink)).astype(np.float64)  # [M, L, 1]
+    active_cnt = active_w.sum(axis=0)  # [L, 1]
+    weighted_sum = (tilde_h * active_w).sum(axis=0)  # [L, L]
+    fallback_mean = tilde_h.mean(axis=0)  # [L, L]
+    out = np.where(
+        active_cnt >= 1.0,
+        weighted_sum / np.maximum(active_cnt, 1.0),
+        fallback_mean,
+    ).astype(np.float32)
+    out[0, :] = 0.0
+    out[:, 0] = 0.0
+    return out
+
+
+def _compute_v39_clause_2hop_scores(
+    A_headcond: np.ndarray,
+    tok_pieces: Sequence[str],
+    word_ids: Sequence[int],
+    clause_masks: Sequence[np.ndarray],
+    is_causal_mask: bool = True,
+) -> np.ndarray:
+    """
+    Parameter-Free (`lambda_2hop = 1.0`) Causal 2-Hop Selectional Predicate Composition (`v3.9-ACL`):
+      Combines 1-hop per-head conditional attention `tilde_A_head[q, i]` with:
+        (1) Intra-clause governing verb/preposition 2-hop (`q -> r -> i` for governing V/P `r in C_k, r < q`,
+            e.g. `"put ... inside it"` vs `"put ... on it"`), and
+        (2) Intra-clause post-anaphor predicate 2-hop (`p -> q` & `p -> i` for content tokens `p in C_k, p > q`).
+    """
+    L = A_headcond.shape[0]
+    S_2hop = A_headcond.copy().astype(np.float32)
+    if L <= 1:
+        return S_2hop
+
+    wid_to_word, wid_to_prev_word, _ = _build_whole_word_maps(tok_pieces, word_ids, clause_masks)
+    clean_toks = [p.lstrip("▁Ġ").lower() for p in tok_pieces]
+
+    for k in range(1, len(clause_masks)):
+        act_idx = [int(i) for i in np.where(clause_masks[k] > 0.5)[0].tolist()]
+        if not act_idx:
+            continue
+        act_set = set(act_idx)
+        gov_idxs: List[int] = []
+        post_cand: List[int] = []
+        for r in act_idx:
+            if r <= 0 or word_ids[r] < 0:
+                continue
+            if not clean_toks[r].strip(",;:.!?()"):
+                continue
+            if _is_anaphor_token_at(clean_toks, r, act_set):
+                continue
+            w_r = wid_to_word.get(word_ids[r], "")
+            prev_r = wid_to_prev_word.get(word_ids[r], "")
+            if w_r in CLOSED_CLASS_DETERMINERS:
+                continue
+            post_cand.append(r)
+            if (w_r in NON_NOMINAL_PREPOSITIONS_PARTICLES) or (
+                is_action_verb_word(w_r) and prev_r not in CLOSED_CLASS_DETERMINERS
+            ):
+                gov_idxs.append(r)
+
+        for qi in act_idx:
+            if qi <= 0:
+                continue
+            pre_gov = [r for r in gov_idxs if (r < qi if is_causal_mask else r != qi)]
+            post_p = [p for p in post_cand if p > qi] if is_causal_mask else []
+            hop_vec = np.zeros(L, dtype=np.float32)
+            if pre_gov:
+                w_qr = A_headcond[qi, pre_gov][:, None]
+                hop_vec = hop_vec + (w_qr * A_headcond[pre_gov, :]).sum(axis=0).astype(np.float32)
+            if post_p:
+                w_pq = A_headcond[post_p, qi][:, None]
+                hop_vec = hop_vec + (w_pq * A_headcond[post_p, :]).sum(axis=0).astype(np.float32)
+            S_2hop[qi, :] = A_headcond[qi, :] + hop_vec
+            S_2hop[qi, 0] = 0.0
+    return S_2hop
+
+
+def resolve_v39_clause_with_surviving_pools(
+    score_mat: np.ndarray,
+    q_ana: Sequence[int],
+    clean_toks: Sequence[str],
+    core_nom_idx: np.ndarray,
+    core_base_nps: Sequence[List[int]],
+    np_span_of_tok: Dict[int, List[int]],
+    clause_masks: Sequence[np.ndarray],
+    clause_aspects: Optional[Sequence[str]],
+    active_k: int,
+    is_causal_mask: bool = True,
+    rng_for_random: Optional[np.random.RandomState] = None,
+) -> Tuple[Dict[int, int], Dict[int, List[int]], Dict[int, List[List[int]]]]:
+    """
+    Resolve anaphors `q_ana` in clause `active_k` over surviving X-Bar + Held-Theme + Principle-B
+    Base-NP spans while explicitly returning `surviving_pools[qi]` (`List[List[int]]`) for every query!
+    When `rng_for_random` is provided (`v39_symbolic_random`), picks uniformly at random among surviving
+    Base-NP spans instead of consulting `score_mat`.
+    """
+    heads_out: Dict[int, int] = {}
+    spans_out: Dict[int, List[int]] = {}
+    pools_out: Dict[int, List[List[int]]] = {}
+    if len(core_nom_idx) == 0 or len(q_ana) == 0:
+        return heads_out, spans_out, pools_out
+
+    eff_spans: List[List[int]] = [list(sp) for sp in core_base_nps if sp]
+    if not eff_spans:
+        eff_spans = [[int(i)] for i in core_nom_idx.tolist()]
+
+    def _select_from_spans(qi: int, cand_spans: Sequence[List[int]]) -> Tuple[int, List[int]]:
+        if not cand_spans:
+            return 0, [0]
+        if rng_for_random is not None:
+            pick_idx = int(rng_for_random.randint(0, len(cand_spans))) if len(cand_spans) > 1 else 0
+            chosen_sp = list(cand_spans[pick_idx])
+            return int(chosen_sp[-1]), chosen_sp
+        best_sc = -1e30
+        best_tok = int(cand_spans[0][-1])
+        best_sp = list(cand_spans[0])
+        for sp in cand_spans:
+            for ti in sp:
+                di = int(ti)
+                sc = float(
+                    score_mat[qi, di]
+                    if ((not is_causal_mask) or di <= qi)
+                    else score_mat[di, qi]
+                )
+                if sc > best_sc:
+                    best_sc = sc
+                    best_tok = di
+                    best_sp = list(sp)
+        return best_tok, best_sp
+
+    q_th_list = [int(qi) for qi in q_ana if clean_toks[int(qi)] in THEME_ANAPHORS]
+    q_loc_list = [int(qi) for qi in q_ana if clean_toks[int(qi)] in LOCATIVE_ANAPHORS]
+
+    th_spans = list(eff_spans)
+    if (
+        q_th_list
+        and active_k >= 1
+        and clause_aspects is not None
+        and active_k < len(clause_aspects)
+        and clause_aspects[active_k - 1] == "acquire"
+        and clause_aspects[active_k] == "place"
+    ):
+        acq_spans = [
+            list(sp) for sp in eff_spans if any(clause_masks[active_k - 1][int(t)] > 0.5 for t in sp)
+        ]
+        if acq_spans:
+            th_spans = acq_spans
+
+    if q_th_list and q_loc_list:
+        excl_toks: set[int] = set()
+        for qi in q_th_list:
+            pools_out[qi] = [list(s) for s in th_spans]
+            h_tok, sp_chosen = _select_from_spans(qi, th_spans)
+            heads_out[qi] = h_tok
+            spans_out[qi] = sp_chosen
+            if h_tok > 0:
+                excl_toks.update(int(x) for x in sp_chosen)
+                for m in range(min(active_k, len(clause_masks))):
+                    if clause_masks[m][h_tok] > 0.5:
+                        if clause_aspects is not None and m < len(clause_aspects) and clause_aspects[m] == "acquire":
+                            excl_toks.update(int(x) for x in np.where(clause_masks[m] > 0.5)[0].tolist())
+
+        loc_spans = [list(sp) for sp in eff_spans if not any(int(t) in excl_toks for t in sp)]
+        if not loc_spans:
+            loc_spans = list(eff_spans)
+        for qi in q_loc_list:
+            pools_out[qi] = [list(s) for s in loc_spans]
+            h_tok, sp_chosen = _select_from_spans(qi, loc_spans)
+            heads_out[qi] = h_tok
+            spans_out[qi] = sp_chosen
+    else:
+        for raw_qi in q_ana:
+            qi = int(raw_qi)
+            pool_use = th_spans if (qi in q_th_list) else eff_spans
+            pools_out[qi] = [list(s) for s in pool_use]
+            h_tok, sp_chosen = _select_from_spans(qi, pool_use)
+            heads_out[qi] = h_tok
+            spans_out[qi] = sp_chosen
+
+    return heads_out, spans_out, pools_out
+
+
+def compute_v39_coreference_and_pools(
+    A_heads_sem: np.ndarray,
+    tok_pieces: Sequence[str],
+    word_ids: Sequence[int],
+    clause_masks: Sequence[np.ndarray],
+    clause_aspects: Optional[Sequence[str]] = None,
+    ep_seed_for_random: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    `v3.9-ACL` Coreference & Norm-Preserving Base-NP Transport Planner:
+      - When `ep_seed_for_random is None`: uses Per-Head Conditional Sink-Free Renormalization
+        (`_compute_per_head_sink_free_attention_3d`) + Parameter-Free Intra-Clause 2-Hop Causal
+        Predicate Composition (`_compute_v39_clause_2hop_scores`).
+      - When `ep_seed_for_random is not None` (`v39_symbolic_random`): uses ZERO attention, choosing
+        uniformly at random among surviving X-bar + Principle-B Base-NPs via
+        `np.random.RandomState(ep_seed + 7919 * k)` with uniform span weights `1 / |span|`.
+    """
+    L = len(tok_pieces)
+    A_headcond = _compute_per_head_sink_free_attention_3d(A_heads_sem)
+    A_2hop = _compute_v39_clause_2hop_scores(
+        A_headcond=A_headcond,
+        tok_pieces=tok_pieces,
+        word_ids=word_ids,
+        clause_masks=clause_masks,
+        is_causal_mask=True,
+    )
+    clean_toks = [p.lstrip("▁Ġ").lower() for p in tok_pieces]
+    K = len(clause_masks)
+
+    anaphors_by_k: List[List[int]] = []
+    base_nps_by_k: List[List[List[int]]] = []
+    core_base_nps_by_k: List[List[List[int]]] = []
+    surviving_pools_by_k: List[Dict[int, List[List[int]]]] = []
+    v39_head_with_bos_by_k: List[Dict[int, int]] = []
+    v39_span_by_k: List[Dict[int, List[int]]] = []
+    transport_v39_atomic_by_k: List[Dict[int, Dict[str, Any]]] = []
+    r_v39_atomic_gate_by_k: List[np.ndarray] = []
+    r_v39_atomic_tel_by_k: List[np.ndarray] = []
+
+    for k in range(K):
+        r_gate = np.zeros(L, dtype=np.float32)
+        r_tel = np.zeros(L, dtype=np.float32)
+        tr_atomic: Dict[int, Dict[str, Any]] = {}
+        if k == 0:
+            anaphors_by_k.append([])
+            base_nps_by_k.append([])
+            core_base_nps_by_k.append([])
+            surviving_pools_by_k.append({})
+            v39_head_with_bos_by_k.append({})
+            v39_span_by_k.append({})
+            transport_v39_atomic_by_k.append(tr_atomic)
+            r_v39_atomic_gate_by_k.append(r_gate)
+            r_v39_atomic_tel_by_k.append(r_tel)
+            continue
+
+        done_mask = np.clip(np.sum(clause_masks[:k], axis=0), 0.0, 1.0)
+        done_idx = np.where(done_mask > 0.5)[0]
+        act_idx = np.where(clause_masks[k] > 0.5)[0]
+        act_set = set(int(x) for x in act_idx.tolist())
+        q_ana = [int(qi) for qi in act_idx if _is_anaphor_token_at(clean_toks, int(qi), act_set)]
+        anaphors_by_k.append(q_ana)
+
+        nom_idx, base_nps, np_span_of_tok = build_nominal_pool_and_base_nps(
+            done_idx=done_idx,
+            tok_pieces=tok_pieces,
+            word_ids=word_ids,
+            clause_masks=clause_masks,
+            active_k=k,
+        )
+        base_nps_by_k.append(base_nps)
+
+        v38_core_nom_idx, core_base_nps = filter_v38_core_argument_nominals(
+            nom_idx=nom_idx,
+            base_nps=base_nps,
+            tok_pieces=tok_pieces,
+            word_ids=word_ids,
+            clause_masks=clause_masks,
+            active_k=k,
+        )
+        core_base_nps_by_k.append(core_base_nps)
+
+        if len(done_idx) > 0 and len(q_ana) > 0:
+            rng_k = (
+                np.random.RandomState(int(ep_seed_for_random) + 7919 * int(k))
+                if ep_seed_for_random is not None
+                else None
+            )
+            heads_k, spans_k, pools_k = resolve_v39_clause_with_surviving_pools(
+                score_mat=A_2hop,
+                q_ana=q_ana,
+                clean_toks=clean_toks,
+                core_nom_idx=v38_core_nom_idx,
+                core_base_nps=core_base_nps,
+                np_span_of_tok=np_span_of_tok,
+                clause_masks=clause_masks,
+                clause_aspects=clause_aspects,
+                active_k=k,
+                is_causal_mask=True,
+                rng_for_random=rng_k,
+            )
+            for qi in q_ana:
+                tok_q = clean_toks[qi]
+                head_p = int(heads_k.get(qi, 0))
+                span_p = list(spans_k.get(qi, [head_p])) if head_p > 0 else [0]
+                if head_p > 0:
+                    for sp_i in span_p:
+                        if 0 <= sp_i < L:
+                            r_tel[sp_i] = 1.0
+                if tok_q in PRONOMINAL_TRANSPORT_ANAPHORS:
+                    if ep_seed_for_random is not None:
+                        alphas = [1.0 / float(len(span_p)) for _ in span_p]
+                    else:
+                        raw_w = [
+                            max(
+                                0.0,
+                                float(
+                                    A_headcond[qi, int(si)]
+                                    if int(si) <= qi
+                                    else A_headcond[int(si), qi]
+                                ),
+                            )
+                            for si in span_p
+                        ]
+                        w_sum = float(sum(raw_w))
+                        if w_sum > 1e-12:
+                            alphas = [w / w_sum for w in raw_w]
+                        else:
+                            alphas = [1.0 / float(len(span_p)) for _ in span_p]
+                    tr_atomic[int(qi)] = {
+                        "head": head_p,
+                        "items": [(int(si), float(al)) for si, al in zip(span_p, alphas)],
+                    }
+                else:
+                    if head_p > 0:
+                        for sp_i in span_p:
+                            if 0 <= sp_i < L:
+                                r_gate[sp_i] = 1.0
+        else:
+            heads_k = {}
+            spans_k = {}
+            pools_k = {}
+
+        surviving_pools_by_k.append(pools_k)
+        v39_head_with_bos_by_k.append(heads_k)
+        v39_span_by_k.append(spans_k)
+        transport_v39_atomic_by_k.append(tr_atomic)
+        r_v39_atomic_gate_by_k.append(r_gate)
+        r_v39_atomic_tel_by_k.append(r_tel)
+
+    # Expose v38-compatible keys so `build_v38_macro_phases_and_text_subs` works identically
+    return {
+        "A_headcond": A_headcond,
+        "A_2hop": A_2hop,
+        "anaphors_by_k": anaphors_by_k,
+        "base_nps_by_k": base_nps_by_k,
+        "core_base_nps_by_k": core_base_nps_by_k,
+        "surviving_pools_by_k": surviving_pools_by_k,
+        "v38_head_with_bos_by_k": v39_head_with_bos_by_k,
+        "v38_span_by_k": v39_span_by_k,
+        "transport_v38_atomic_by_k": transport_v39_atomic_by_k,
+        "r_v38_atomic_gate_by_k": r_v39_atomic_gate_by_k,
+        "r_v38_atomic_telemetry_by_k": r_v39_atomic_tel_by_k,
+    }
+
+
 def _span_to_surface_np_string(
     sentence: str,
     tok_spans: Sequence[Tuple[int, int]],
@@ -2461,6 +2871,9 @@ def compute_method_token_gate_and_bias(
         "clause_split_recency_sub",
         "clause_split_pali_text_sub",
         "clause_split_text_np_sub",
+        "v39_pali_text_sub",
+        "v39_qwen_attn_text_sub",
+        "v39_pali3b_attn_text_sub",
         "qwen_llm_rewriter",
     ):
         return g_t, b_t
@@ -2753,6 +3166,13 @@ MACRO_EVENT_METHODS = frozenset(
         "clause_split_recency_sub",
         "clause_split_pali_text_sub",
         "clause_split_text_np_sub",
+        "v39_symbolic_random",
+        "v39_pali_text_sub",
+        "v39_acl_ours",
+        "v39_qwen_attn_transport",
+        "v39_qwen_attn_text_sub",
+        "v39_pali3b_attn_transport",
+        "v39_pali3b_attn_text_sub",
     }
 )
 
@@ -2762,7 +3182,19 @@ TEXT_SPLIT_REWRITE_METHODS = frozenset(
         "clause_split_recency_sub",
         "clause_split_pali_text_sub",
         "clause_split_text_np_sub",
+        "v39_pali_text_sub",
+        "v39_qwen_attn_text_sub",
+        "v39_pali3b_attn_text_sub",
         "qwen_llm_rewriter",
+    }
+)
+
+CROSS_BACKBONE_ATTN_METHODS = frozenset(
+    {
+        "v39_qwen_attn_transport",
+        "v39_qwen_attn_text_sub",
+        "v39_pali3b_attn_transport",
+        "v39_pali3b_attn_text_sub",
     }
 )
 
@@ -2903,12 +3335,17 @@ class PI05DiscourseEngine:
         self._prev_siglip_desc: Optional[torch.Tensor] = None
         self._last_siglip_innov: float = 0.0
 
-        # Lazy-loaded frozen Qwen3.5-0.8B baseline state
+        # Lazy-loaded frozen Qwen3.5-0.8B & PaliGemma-3B-Base zero-decode probe state
         self._qwen_model: Optional[Any] = None
         self._qwen_tokenizer: Optional[Any] = None
+        self._pali3b_base_lm: Optional[Any] = None
         self._ep_qwen_steps: Optional[List[Dict[str, Any]]] = None
         self._ep_qwen_task_str: Optional[str] = None
+        self._ep_cross_backbone_macro: Optional[Dict[str, Any]] = None
+        self._ep_cross_backbone_task_str: Optional[str] = None
+        self._ep_cross_backbone_probe_ms: Optional[float] = None
         self.llm_rewrite_ms_log: List[float] = []
+        self.t0_coref_probe_ms_log: List[float] = []
 
         self.act_ms_log: List[float] = []
         self.discourse_overhead_ms_log: List[float] = []
@@ -3130,6 +3567,7 @@ class PI05DiscourseEngine:
         lo_l = min(8, max(0, n_layers - 1))
         hi_l = min(16, n_layers)
         A_pg_8_15 = A_layers_np[lo_l:hi_l].mean(axis=0)  # [L, L] layers 8..15 average
+        A_heads_8_15 = att_stack[lo_l:hi_l].reshape(-1, L, L).cpu().numpy()  # [64, L, L] per-head semantic slice
 
         v36_aspects = [c["aspect"] for c in v36_parsed["clauses"]]
         v34_aspects = [c["aspect"] for c in v34_parsed["clauses"]]
@@ -3138,6 +3576,14 @@ class PI05DiscourseEngine:
         )
         coref_v34 = compute_sink_debiased_coreference(
             A_pg_8_15, tok_pieces, word_ids, v34_c_masks, clause_aspects=v34_aspects
+        )
+        coref_v39 = compute_v39_coreference_and_pools(
+            A_heads_sem=A_heads_8_15,
+            tok_pieces=tok_pieces,
+            word_ids=word_ids,
+            clause_masks=v36_c_masks,
+            clause_aspects=v36_aspects,
+            ep_seed_for_random=None,
         )
 
         # Also compute v3.5 heuristic stopword-multiplied coreference for exact `v35_regex_5weight`
@@ -3182,6 +3628,16 @@ class PI05DiscourseEngine:
             safety_mask=v36_s_mask,
             coref_v36=coref_v36,
         )
+        v39_macro = build_v38_macro_phases_and_text_subs(
+            sentence=v36_parsed["sentence"],
+            v36_parsed=v36_parsed,
+            tok_pieces=tok_pieces,
+            tok_spans=tok_spans,
+            word_ids=word_ids,
+            clause_masks=v36_c_masks,
+            safety_mask=v36_s_mask,
+            coref_v36=coref_v39,
+        )
 
         plan_ms = (time.perf_counter() - t0) * 1000.0
         plan = {
@@ -3203,8 +3659,12 @@ class PI05DiscourseEngine:
             "v35_r_heur": v35_r_heur,
             "coref_v36": coref_v36,
             "coref_v34": coref_v34,
+            "coref_v39": coref_v39,
             "v38_macro": v38_macro,
+            "v39_macro": v39_macro,
+            "v39_random_macros_by_seed": {},
             "A_pg_8_15": A_pg_8_15,
+            "A_heads_8_15": A_heads_8_15,
             "A_layers": A_layers_np,
         }
         self._prompt_cache[task_str] = plan
@@ -3239,11 +3699,64 @@ class PI05DiscourseEngine:
             p.requires_grad_(False)
         self._qwen_model = q_mod
         self._qwen_tokenizer = q_tok
+        # Single 4-token warmup pass so first episode t0_coref_probe_ms has zero CUDA kernel-init spike
+        try:
+            with torch.no_grad():
+                _w_ids = torch.tensor([[1, 2, 3, 4]], dtype=torch.long, device=self.device)
+                _ = q_mod.model.language_model(input_ids=_w_ids, attention_mask=torch.ones_like(_w_ids))
+                if torch.cuda.is_available() and self.device.type == "cuda":
+                    torch.cuda.synchronize(self.device)
+        except Exception:
+            pass
         print(
             f"[ACL2027-Server] Qwen3.5-0.8B loaded onto {self.device} in {time.perf_counter() - t0:.2f}s",
             flush=True,
         )
         return q_mod, q_tok
+
+    def _ensure_pali3b_base_lm_loaded(self) -> Any:
+        """Lazy-load frozen pre-finetuning `PaliGemma-3B-pt-224` language tower (`bf16`) for `v39_pali3b_attn_*`."""
+        if self._pali3b_base_lm is not None:
+            return self._pali3b_base_lm
+        base_st_path = Path(self.pi05_base_weights)
+        if not base_st_path.is_file():
+            raise FileNotFoundError(f"Base PaliGemma/PI05 safetensors not found: {base_st_path}")
+        t0 = time.perf_counter()
+        from safetensors import safe_open
+        from transformers import AutoConfig
+        from transformers.models.gemma.modeling_gemma import GemmaModel
+
+        cfg = AutoConfig.from_pretrained(self.tokenizer_dir, local_files_only=True)
+        t_cfg = cfg.text_config if hasattr(cfg, "text_config") else cfg
+        t_cfg._attn_implementation = "eager"
+        lm_dtype = torch.bfloat16 if self.device.type == "cuda" else torch.float32
+        base_lm = GemmaModel(t_cfg).to(dtype=lm_dtype)
+        base_sd: Dict[str, torch.Tensor] = {}
+        lp_base = "paligemma_with_expert.paligemma.model.language_model."
+        with safe_open(str(base_st_path), framework="pt", device="cpu") as sf:
+            for k in sf.keys():
+                if k.startswith(lp_base):
+                    base_sd[k[len(lp_base) :]] = sf.get_tensor(k).to(dtype=lm_dtype)
+                elif k == "paligemma_with_expert.paligemma.lm_head.weight":
+                    base_sd["embed_tokens.weight"] = sf.get_tensor(k).to(dtype=lm_dtype)
+        base_lm.load_state_dict(base_sd, strict=False)
+        base_lm.to(self.device)
+        base_lm.eval()
+        for p in base_lm.parameters():
+            p.requires_grad_(False)
+        for lyr in base_lm.layers:
+            lyr.self_attn.config._attn_implementation = "eager"
+        with torch.no_grad():
+            _w_ids = torch.tensor([[2, 10, 11, 12]], dtype=torch.long, device=self.device)
+            _ = base_lm(input_ids=_w_ids, attention_mask=torch.ones_like(_w_ids))
+            if torch.cuda.is_available() and self.device.type == "cuda":
+                torch.cuda.synchronize(self.device)
+        self._pali3b_base_lm = base_lm
+        print(
+            f"[ACL2027-Server] PaliGemma-3B-Base LM loaded onto {self.device} in {time.perf_counter() - t0:.2f}s",
+            flush=True,
+        )
+        return base_lm
 
     @staticmethod
     def _extract_json_dict(raw_text: str) -> Dict[str, Any]:
@@ -3745,7 +4258,11 @@ class PI05DiscourseEngine:
         self._last_siglip_innov = 0.0
         self._ep_qwen_steps = None
         self._ep_qwen_task_str = None
+        self._ep_cross_backbone_macro = None
+        self._ep_cross_backbone_task_str = None
+        self._ep_cross_backbone_probe_ms = None
         self.llm_rewrite_ms_log.clear()
+        self.t0_coref_probe_ms_log.clear()
         self.act_ms_log.clear()
         self.discourse_overhead_ms_log.clear()
         self.mask_hook_calls_prefix = 0
@@ -3754,6 +4271,298 @@ class PI05DiscourseEngine:
         if hasattr(self.policy, "reset"):
             self.policy.reset()
         return {"ok": True}
+
+    def _get_or_build_v39_random_macro(self, plan: Dict[str, Any], ep_seed: int) -> Dict[str, Any]:
+        seed_k = int(ep_seed)
+        cache_map = plan.setdefault("v39_random_macros_by_seed", {})
+        if seed_k in cache_map:
+            return cache_map[seed_k]
+        v36_parsed = plan["v36_parsed"]
+        v36_aspects = [c["aspect"] for c in v36_parsed["clauses"]]
+        coref_rand = compute_v39_coreference_and_pools(
+            A_heads_sem=plan["A_heads_8_15"],
+            tok_pieces=plan["tok_pieces"],
+            word_ids=plan["word_ids"],
+            clause_masks=plan["v36_c_masks"],
+            clause_aspects=v36_aspects,
+            ep_seed_for_random=seed_k,
+        )
+        rand_macro = build_v38_macro_phases_and_text_subs(
+            sentence=v36_parsed["sentence"],
+            v36_parsed=v36_parsed,
+            tok_pieces=plan["tok_pieces"],
+            tok_spans=plan["tok_spans"],
+            word_ids=plan["word_ids"],
+            clause_masks=plan["v36_c_masks"],
+            safety_mask=plan["v36_s_mask"],
+            coref_v36=coref_rand,
+        )
+        cache_map[seed_k] = rand_macro
+        return rand_macro
+
+    @torch.inference_mode()
+    def _run_zero_decode_cross_backbone_coref_probe(
+        self,
+        plan: Dict[str, Any],
+        probe_kind: str = "qwen",
+    ) -> Tuple[Dict[str, Any], float]:
+        """
+        Zero-Decode Cross-Backbone Attention Plug-In (`v39_qwen_attn_transport`, `v39_qwen_attn_text_sub`,
+        `v39_pali3b_attn_transport`, `v39_pali3b_attn_text_sub`):
+          1. Uses 100% frozen `parse_syntactic_v38` (`plan["v36_parsed"]`) + surviving X-bar & Principle-B
+             candidate Base-NP pools (`plan["coref_v39"]["surviving_pools_by_k"]`) in PI0.5 PaliGemma space.
+          2. Whenever `|Surviving BaseNPs| >= 2` for an external anaphor `q`, runs ONE `torch.no_grad()`
+             `bf16` forward pass (`~3.8 ms`, ZERO `.generate()`, hooks on semantic full-attention layers only)
+             on lazy-loaded frozen `Qwen3.5-0.8B` (or `PaliGemma-3B-Base`), computes per-head conditional
+             sink-free attention + 2-hop selectional score over the probe subword spans matching each
+             surviving Base-NP's exact character span `(np_char_start, np_char_end)`, and picks the winner.
+          3. Transports PI0.5's OWN PaliGemma `embed_language_tokens` over the winning Base-NP's PaliGemma
+             subword span `S_pg` (zero cross-model embedding mismatch, zero negated-noun leakage!).
+        """
+        v36_parsed = plan["v36_parsed"]
+        sent = v36_parsed["sentence"]
+        pg_pieces = plan["tok_pieces"]
+        pg_spans = plan["tok_spans"]
+        pg_wids = plan["word_ids"]
+        pg_c_masks = plan["v36_c_masks"]
+        pg_s_mask = plan["v36_s_mask"]
+        L_pg = len(pg_pieces)
+        clean_pg = [p.lstrip("▁Ġ").lower() for p in pg_pieces]
+        coref_pg = plan["coref_v39"]
+        surviving_pools_by_k = coref_pg["surviving_pools_by_k"]
+
+        # Check if any external anaphor has >= 2 surviving X-bar + Principle-B candidate Base-NPs
+        has_ambiguous_pool = any(
+            len(pool_list) >= 2
+            for pools_k in surviving_pools_by_k
+            for pool_list in pools_k.values()
+        )
+        if not has_ambiguous_pool:
+            return plan["v39_macro"], 0.0
+
+        # Ensure lazy-loaded frozen probe model is resident BEFORE starting the episode timer
+        if probe_kind == "qwen":
+            q_mod, p_tok = self._ensure_qwen_loaded()
+            p_lm = q_mod.model.language_model
+            q_full_idxs = [i for i, lyr in enumerate(p_lm.layers) if hasattr(lyr, "self_attn")]
+            sem_layer_idxs = q_full_idxs[1 : max(2, len(q_full_idxs) - 1)]
+            p_lm.config._attn_implementation = "eager"
+            for li in sem_layer_idxs:
+                p_lm.layers[li].self_attn.config._attn_implementation = "eager"
+            im_start_id = p_tok.convert_tokens_to_ids("<|im_start|>")
+            use_im_prefix = isinstance(im_start_id, int) and im_start_id >= 0
+        elif probe_kind == "pali3b":
+            p_lm = self._ensure_pali3b_base_lm_loaded()
+            p_tok = self.tokenizer
+            sem_layer_idxs = list(range(8, min(16, len(p_lm.layers))))
+            p_lm.config._attn_implementation = "eager"
+            for li in sem_layer_idxs:
+                p_lm.layers[li].self_attn.config._attn_implementation = "eager"
+            im_start_id = None
+            use_im_prefix = False
+        else:
+            raise ValueError(f"Unsupported cross-backbone probe_kind: {probe_kind}")
+
+        if torch.cuda.is_available() and self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+        t_probe0 = time.perf_counter()
+
+        if probe_kind == "qwen":
+            enc_p = p_tok(sent, return_tensors="pt", return_offsets_mapping=True, add_special_tokens=False)
+            raw_ids = enc_p["input_ids"][0].tolist()
+            raw_offs = [tuple(x) for x in enc_p["offset_mapping"][0].tolist()]
+            if use_im_prefix:
+                ids_list = [int(im_start_id)] + raw_ids
+                offs_p = [(0, 0)] + raw_offs
+                pieces_p = ["<bos>"] + p_tok.convert_ids_to_tokens(raw_ids)
+            else:
+                ids_list = raw_ids
+                offs_p = raw_offs
+                pieces_p = p_tok.convert_ids_to_tokens(raw_ids)
+            ids_t = torch.tensor([ids_list], dtype=torch.long, device=self.device)
+            msk_t = torch.ones_like(ids_t)
+        else:
+            enc_p = p_tok(sent, return_tensors="pt", return_offsets_mapping=True, add_special_tokens=True)
+            offs_p = [tuple(x) for x in enc_p["offset_mapping"][0].tolist()]
+            pieces_p = p_tok.convert_ids_to_tokens(enc_p["input_ids"][0].tolist())
+            ids_t = enc_p["input_ids"].to(self.device)
+            msk_t = enc_p["attention_mask"].to(self.device)
+
+        spans_p, wids_p = align_tokens_to_text(sent, pieces_p, offset_mapping=offs_p)
+        c_masks_p, _ = build_token_masks_from_parse(v36_parsed, spans_p)
+
+        cap_attns: List[torch.Tensor] = []
+        hdls = [
+            p_lm.layers[li].self_attn.register_forward_hook(
+                lambda _m, _i, out: cap_attns.append(out[1][0].detach().float())
+            )
+            for li in sem_layer_idxs
+        ]
+        try:
+            with torch.no_grad():
+                _ = p_lm(input_ids=ids_t, attention_mask=msk_t)
+        finally:
+            for h in hdls:
+                h.remove()
+
+        L_p = len(pieces_p)
+        heads_p = torch.stack(cap_attns, dim=0).reshape(-1, L_p, L_p).cpu().numpy()
+        A_hc_p = _compute_per_head_sink_free_attention_3d(heads_p)
+        S_2hop_p = _compute_v39_clause_2hop_scores(
+            A_headcond=A_hc_p,
+            tok_pieces=pieces_p,
+            word_ids=wids_p,
+            clause_masks=c_masks_p,
+            is_causal_mask=True,
+        )
+
+        if torch.cuda.is_available() and self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+        probe_ms = (time.perf_counter() - t_probe0) * 1000.0
+
+        def _char_span_to_probe_tokens(c_lo: int, c_hi: int, filter_det: bool = False) -> List[int]:
+            if c_hi <= c_lo:
+                return []
+            matched = [
+                ti
+                for ti, (ts, te) in enumerate(spans_p)
+                if ti >= 1 and te > ts and max(int(ts), int(c_lo)) < min(int(te), int(c_hi))
+            ]
+            if not filter_det or len(matched) <= 1:
+                return matched
+            filt = [
+                ti
+                for ti in matched
+                if re.sub(r"[^a-z0-9']", "", pieces_p[ti].lstrip("▁Ġ").lower())
+                not in ("", "the", "a", "an")
+            ]
+            return filt if filt else matched
+
+        # Project winning Base-NP decisions back onto PI0.5's native PaliGemma token spans S_pg
+        A_hc_pg = coref_pg["A_headcond"]
+        K = len(pg_c_masks)
+        new_heads_by_k: List[Dict[int, int]] = []
+        new_spans_by_k: List[Dict[int, List[int]]] = []
+        new_tr_atomic_by_k: List[Dict[int, Dict[str, Any]]] = []
+        new_r_gate_by_k: List[np.ndarray] = []
+        new_r_tel_by_k: List[np.ndarray] = []
+
+        for k in range(K):
+            heads_k = dict(coref_pg["v38_head_with_bos_by_k"][k])
+            spans_k = {qi: list(sp) for qi, sp in coref_pg["v38_span_by_k"][k].items()}
+            tr_k = dict(coref_pg["transport_v38_atomic_by_k"][k])
+            r_gate_k = coref_pg["r_v38_atomic_gate_by_k"][k].copy()
+            r_tel_k = coref_pg["r_v38_atomic_telemetry_by_k"][k].copy()
+
+            pools_k = surviving_pools_by_k[k] if k < len(surviving_pools_by_k) else {}
+            for qi_pg, cand_pg_spans in pools_k.items():
+                if len(cand_pg_spans) < 2 or not (0 < int(qi_pg) < L_pg):
+                    continue
+                q_cs, q_ce = pg_spans[int(qi_pg)]
+                q_probe_idxs = _char_span_to_probe_tokens(q_cs, q_ce, filter_det=False)
+                if not q_probe_idxs:
+                    continue
+
+                best_score = -1e30
+                win_pg_span = list(cand_pg_spans[-1])
+                for sp_pg in cand_pg_spans:
+                    valid_pg = [int(t) for t in sp_pg if 0 < int(t) < L_pg and pg_spans[int(t)][1] > pg_spans[int(t)][0]]
+                    if not valid_pg:
+                        continue
+                    np_cs = min(pg_spans[t][0] for t in valid_pg)
+                    np_ce = max(pg_spans[t][1] for t in valid_pg)
+                    sp_probe = _char_span_to_probe_tokens(np_cs, np_ce, filter_det=True)
+                    if not sp_probe:
+                        continue
+                    cand_sc = max(
+                        float(S_2hop_p[qq, di] if di <= qq else S_2hop_p[di, qq])
+                        for qq in q_probe_idxs
+                        for di in sp_probe
+                    )
+                    if cand_sc > best_score:
+                        best_score = cand_sc
+                        win_pg_span = list(sp_pg)
+
+                # Anchor head subword & norm-preserving weights inside PI0.5's own PaliGemma token span S_pg
+                head_pg = int(win_pg_span[-1])
+                heads_k[int(qi_pg)] = head_pg
+                spans_k[int(qi_pg)] = win_pg_span
+                r_tel_k[:] = 0.0
+                for sp_val in spans_k.values():
+                    for si in sp_val:
+                        if 0 < int(si) < L_pg:
+                            r_tel_k[int(si)] = 1.0
+
+                tok_q = clean_pg[int(qi_pg)]
+                if tok_q in PRONOMINAL_TRANSPORT_ANAPHORS:
+                    raw_w_pg = [
+                        max(
+                            0.0,
+                            float(
+                                A_hc_pg[int(qi_pg), int(si)]
+                                if int(si) <= int(qi_pg)
+                                else A_hc_pg[int(si), int(qi_pg)]
+                            ),
+                        )
+                        for si in win_pg_span
+                    ]
+                    w_sum_pg = float(sum(raw_w_pg))
+                    if w_sum_pg > 1e-12:
+                        alphas_pg = [w / w_sum_pg for w in raw_w_pg]
+                    else:
+                        alphas_pg = [1.0 / float(len(win_pg_span)) for _ in win_pg_span]
+                    tr_k[int(qi_pg)] = {
+                        "head": head_pg,
+                        "items": [(int(si), float(al)) for si, al in zip(win_pg_span, alphas_pg)],
+                    }
+                else:
+                    r_gate_k[:] = 0.0
+                    for q_other, sp_other in spans_k.items():
+                        if clean_pg[int(q_other)] not in PRONOMINAL_TRANSPORT_ANAPHORS:
+                            for si in sp_other:
+                                if 0 < int(si) < L_pg:
+                                    r_gate_k[int(si)] = 1.0
+
+            new_heads_by_k.append(heads_k)
+            new_spans_by_k.append(spans_k)
+            new_tr_atomic_by_k.append(tr_k)
+            new_r_gate_by_k.append(r_gate_k)
+            new_r_tel_by_k.append(r_tel_k)
+
+        coref_cross = {
+            **coref_pg,
+            "v38_head_with_bos_by_k": new_heads_by_k,
+            "v38_span_by_k": new_spans_by_k,
+            "transport_v38_atomic_by_k": new_tr_atomic_by_k,
+            "r_v38_atomic_gate_by_k": new_r_gate_by_k,
+            "r_v38_atomic_telemetry_by_k": new_r_tel_by_k,
+        }
+        cross_macro = build_v38_macro_phases_and_text_subs(
+            sentence=sent,
+            v36_parsed=v36_parsed,
+            tok_pieces=pg_pieces,
+            tok_spans=pg_spans,
+            word_ids=pg_wids,
+            clause_masks=pg_c_masks,
+            safety_mask=pg_s_mask,
+            coref_v36=coref_cross,
+        )
+        return cross_macro, probe_ms
+
+    def _get_or_build_ep_cross_backbone_macro(self, plan: Dict[str, Any]) -> Tuple[Dict[str, Any], float]:
+        task_str = plan["task_str"]
+        if self._ep_cross_backbone_macro is not None and self._ep_cross_backbone_task_str == task_str:
+            return self._ep_cross_backbone_macro, float(self._ep_cross_backbone_probe_ms or 0.0)
+        probe_kind = "pali3b" if "pali3b" in self.method else "qwen"
+        macro_obj, probe_ms = self._run_zero_decode_cross_backbone_coref_probe(
+            plan=plan,
+            probe_kind=probe_kind,
+        )
+        self._ep_cross_backbone_macro = macro_obj
+        self._ep_cross_backbone_task_str = task_str
+        self._ep_cross_backbone_probe_ms = probe_ms
+        self.t0_coref_probe_ms_log.append(probe_ms)
+        return macro_obj, probe_ms
 
     @torch.inference_mode()
     def parse_only(self, task_str: str) -> Dict[str, Any]:
@@ -3784,7 +4593,17 @@ class PI05DiscourseEngine:
             }
 
         if self.method in MACRO_EVENT_METHODS:
-            m_clauses = plan["v38_macro"]["macro_clauses"]
+            t0_probe_ms: Optional[float] = None
+            if self.method == "v39_symbolic_random":
+                active_macro = self._get_or_build_v39_random_macro(plan, self.ep_seed)
+            elif self.method in CROSS_BACKBONE_ATTN_METHODS:
+                active_macro, probe_ms_val = self._get_or_build_ep_cross_backbone_macro(plan)
+                t0_probe_ms = round(float(probe_ms_val), 3)
+            elif self.method in ("v39_acl_ours", "v39_pali_text_sub"):
+                active_macro = plan["v39_macro"]
+            else:
+                active_macro = plan["v38_macro"]
+            m_clauses = active_macro["macro_clauses"]
             return {
                 "ok": True,
                 "num_clauses": len(m_clauses),
@@ -3811,6 +4630,7 @@ class PI05DiscourseEngine:
                 "safety_spans": plan["v36_parsed"]["safety_spans"],
                 "tokens": plan["tok_pieces"],
                 "plan_ms": plan["plan_ms"],
+                "t0_coref_probe_ms": t0_probe_ms,
             }
 
         return {
@@ -3849,6 +4669,7 @@ class PI05DiscourseEngine:
 
         plan = self._build_or_get_prompt_plan(task_str)
         use_macro = self.method in MACRO_EVENT_METHODS
+        active_macro_obj: Optional[Dict[str, Any]] = None
         if self.method == "qwen_llm_rewriter":
             if self._ep_qwen_steps is None or self._ep_qwen_task_str != task_str:
                 steps_meta, q_ms, _ = self._qwen_rewrite_episode_steps(task_str)
@@ -3857,7 +4678,15 @@ class PI05DiscourseEngine:
                 self.llm_rewrite_ms_log.append(q_ms)
             active_phase_list = self._ep_qwen_steps
         elif use_macro:
-            active_phase_list = plan["v38_macro"]["macro_clauses"]
+            if self.method == "v39_symbolic_random":
+                active_macro_obj = self._get_or_build_v39_random_macro(plan, self.ep_seed)
+            elif self.method in CROSS_BACKBONE_ATTN_METHODS:
+                active_macro_obj, _ = self._get_or_build_ep_cross_backbone_macro(plan)
+            elif self.method in ("v39_acl_ours", "v39_pali_text_sub"):
+                active_macro_obj = plan["v39_macro"]
+            else:
+                active_macro_obj = plan["v38_macro"]
+            active_phase_list = active_macro_obj["macro_clauses"]
         else:
             active_phase_list = plan["v36_parsed"]["clauses"]
 
@@ -3875,7 +4704,13 @@ class PI05DiscourseEngine:
             eff_task_str = active_phase_list[ak]["clean_imperative"]
         elif self.method == "clause_split_recency_sub":
             eff_task_str = active_phase_list[ak]["recency_sub_imperative"]
-        elif self.method in ("clause_split_pali_text_sub", "clause_split_text_np_sub"):
+        elif self.method in (
+            "clause_split_pali_text_sub",
+            "clause_split_text_np_sub",
+            "v39_pali_text_sub",
+            "v39_qwen_attn_text_sub",
+            "v39_pali3b_attn_text_sub",
+        ):
             eff_task_str = active_phase_list[ak]["pali_sub_imperative"]
         elif self.method == "qwen_llm_rewriter":
             eff_task_str = active_phase_list[ak]["clean_imperative"]
@@ -3901,6 +4736,10 @@ class PI05DiscourseEngine:
             "v38_prefix_only",
             "v38_retain_neg",
             "v38_hazard_repel",
+            "v39_symbolic_random",
+            "v39_acl_ours",
+            "v39_qwen_attn_transport",
+            "v39_pali3b_attn_transport",
         )
         use_v38_soft = self.method == "v38_soft_lookahead"
         use_v37_coref = self.method.startswith("v37_")
@@ -3914,9 +4753,10 @@ class PI05DiscourseEngine:
         lookahead_next_k: Optional[int] = None
         tr_v38_active: Dict[int, Dict[str, Any]] = {}
         if use_v38_macro_coref:
-            eff_c_masks = plan["v38_macro"]["macro_masks"]
-            eff_v36_r_deb = plan["v38_macro"]["macro_r_gate_by_m"]
-            tr_v38_active = plan["v38_macro"]["macro_transport_by_m"][ak]
+            m_src = active_macro_obj if active_macro_obj is not None else plan["v38_macro"]
+            eff_c_masks = m_src["macro_masks"]
+            eff_v36_r_deb = m_src["macro_r_gate_by_m"]
+            tr_v38_active = m_src["macro_transport_by_m"][ak]
         elif use_v38_soft:
             eff_c_masks = plan["v36_c_masks"]
             eff_v36_r_deb = plan["coref_v36"]["r_v38_atomic_gate_by_k"]
@@ -4135,8 +4975,13 @@ class PI05DiscourseEngine:
             else None
         )
         if use_v38_macro_coref:
-            tel_arr = plan["v38_macro"]["macro_r_tel_by_m"]
-            span_map_ak = plan["v38_macro"]["macro_span_by_m"][ak]
+            m_src_tel = active_macro_obj if active_macro_obj is not None else plan["v38_macro"]
+            tel_arr = m_src_tel["macro_r_tel_by_m"]
+            span_map_ak = m_src_tel["macro_span_by_m"][ak]
+        elif self.method in ("v39_pali_text_sub", "v39_qwen_attn_text_sub", "v39_pali3b_attn_text_sub"):
+            m_src_tel = active_macro_obj if active_macro_obj is not None else plan["v39_macro"]
+            tel_arr = m_src_tel["macro_r_tel_by_m"]
+            span_map_ak = m_src_tel["macro_span_by_m"][ak]
         elif use_v38_soft:
             tel_arr = plan["coref_v36"]["r_v38_atomic_telemetry_by_k"]
             span_map_ak = plan["coref_v36"]["v38_span_by_k"][ak_atomic]
@@ -5195,6 +6040,1110 @@ class PI05DiscourseEngine:
             },
         }
 
+    @torch.inference_mode()
+    def eval_external_transducer(
+        self,
+        sentences: Sequence[str],
+        run_qwen: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        RPC `"eval_external_transducer"` for v3.9 Part 1 (`N=210` 100%-external third-party instructions):
+          - Verifies and logs the SHA-256 hash of `parse_syntactic_v38` (`351d51f1...`) proving zero grammar edits.
+          - Evaluates `v35_regex`, `heuristic_clause_pos`, `qwen3_5_0_8b_zero_shot`, and `v38_acl_transducer`.
+          - Extracts closed-class anaphor spans detected by frozen `v38` per clause for Anaphor Span Recall (%).
+        """
+        sha256_now = get_frozen_parse_syntactic_v38_sha256()
+        batch_out = self.eval_parsers_batch(sentences=sentences, run_qwen=run_qwen)
+        records = batch_out["records"]
+        for rec in records:
+            sent_norm = normalize_instruction_unicode(rec["sentence"])
+            parsed38 = parse_syntactic_v38(sent_norm, detach_safety=True)
+            try:
+                enc = self.tokenizer(
+                    sent_norm, return_tensors="pt", return_offsets_mapping=True, add_special_tokens=True
+                )
+                offs = [tuple(x) for x in enc["offset_mapping"][0].tolist()]
+            except Exception:
+                enc = self.tokenizer(sent_norm, return_tensors="pt", add_special_tokens=True)
+                offs = None
+            pieces = self.tokenizer.convert_ids_to_tokens(enc["input_ids"][0].tolist())
+            spans, _ = align_tokens_to_text(sent_norm, pieces, offset_mapping=offs)
+            c_masks, _ = build_token_masks_from_parse(parsed38, spans)
+            clean_toks = [p.lstrip("▁Ġ").lower() for p in pieces]
+            ana_by_clause: List[List[str]] = []
+            all_detected_ana: List[str] = []
+            for ck, cm in enumerate(c_masks):
+                act_idx = [int(i) for i in np.where(cm > 0.5)[0].tolist()]
+                act_set = set(act_idx)
+                c_anas = []
+                for qi in act_idx:
+                    if _is_anaphor_token_at(clean_toks, qi, act_set):
+                        w_clean = re.sub(r"[^a-z']", "", clean_toks[qi])
+                        if w_clean:
+                            c_anas.append(w_clean)
+                            all_detected_ana.append(w_clean)
+                ana_by_clause.append(c_anas)
+            rec["v38_acl_transducer"]["detected_anaphors_by_clause"] = ana_by_clause
+            rec["v38_acl_transducer"]["detected_anaphors_flat"] = all_detected_ana
+
+        return {
+            "ok": True,
+            "parse_syntactic_v38_sha256": sha256_now,
+            "expected_frozen_sha256": FROZEN_PARSE_SYNTACTIC_V38_EXPECTED_SHA256,
+            "is_100pct_frozen_verified": bool(sha256_now == FROZEN_PARSE_SYNTACTIC_V38_EXPECTED_SHA256),
+            "records": records,
+        }
+
+    @staticmethod
+    def _grade_factorized_item_on_heads(
+        item: Dict[str, Any],
+        tok_pieces: Sequence[str],
+        tok_spans: Sequence[Tuple[int, int]],
+        word_ids: Sequence[int],
+        A_heads_sem: np.ndarray,
+    ) -> List[Dict[str, Any]]:
+        """
+        Evaluate the 8-way Symbolic-vs-Attention Factorized Coreference Decomposition on one item:
+          1. `raw_with_bos` (`{<bos>} U C_{<k}` with raw head-mean `A_raw`)
+          2. `pure_sinkfree_no_symbolic` (per-head + 2-hop sink-free over ALL prior non-BOS tokens `1..cutoff-1`
+             WITHOUT nominal filtering, X-bar obliqueness, or Principle-B!)
+          3. `symbolic_uniform` (analytic expected score `1 / K_cand` over surviving X-bar + Principle-B Base-NPs)
+          4. `symbolic_first_np` (first surviving Base-NP in X-bar + Principle-B pool)
+          5. `symbolic_random` (seeded uniform choice over surviving Base-NPs: 100-seed mean + canonical seed 42)
+          6. `symbolic_recency` (most recent surviving Base-NP in X-bar + Principle-B pool)
+          7. `raw_cand_restricted` (surviving X-bar + Principle-B pool without `<bos>`, raw head-mean `A_raw`)
+          8. `sinkfree_1hop_headcond` (surviving X-bar + Principle-B pool, per-head conditional 1-hop)
+          9. `sinkfree_2hop_headcond` (Full `v3.9-ACL`: surviving pool + per-head conditional + 2-hop predicate composition)
+        """
+        sent = normalize_instruction_unicode(item["sentence"])
+        low_sent = sent.lower()
+        L = len(tok_pieces)
+        if L <= 1 or A_heads_sem.size == 0:
+            return []
+
+        A_raw = A_heads_sem.mean(axis=0).astype(np.float32)  # [L, L]
+        A_headcond = _compute_per_head_sink_free_attention_3d(A_heads_sem)  # [L, L]
+        clean_toks = [p.lstrip("▁Ġ").lower() for p in tok_pieces]
+
+        def _ant_char_indices(ant_text: str) -> set[int]:
+            sub = normalize_instruction_unicode(ant_text).lower().strip()
+            pos = low_sent.find(sub)
+            if pos < 0:
+                # Try stripping leading determiner "the "/"a "/"an "
+                sub_nodet = re.sub(r"^(?:the|a|an)\s+", "", sub)
+                pos = low_sent.find(sub_nodet)
+                sub = sub_nodet
+            if pos < 0:
+                return set()
+            c_range = set(range(pos, pos + len(sub)))
+            out_set: set[int] = set()
+            for ti, (ts, te) in enumerate(tok_spans):
+                if te > ts and (set(range(ts, te)) & c_range):
+                    sw = clean_toks[ti].strip(",;:.!?()")
+                    if sw and sw not in ("the", "a", "an"):
+                        out_set.add(ti)
+            return out_set
+
+        parsed = parse_syntactic_v38(sent, detach_safety=True)
+        c_masks, _ = build_token_masks_from_parse(parsed, tok_spans)
+        c_aspects = [c["aspect"] for c in parsed["clauses"]]
+        K = len(c_masks)
+        A_2hop_clauses = _compute_v39_clause_2hop_scores(
+            A_headcond=A_headcond,
+            tok_pieces=tok_pieces,
+            word_ids=word_ids,
+            clause_masks=c_masks,
+            is_causal_mask=True,
+        )
+
+        rows_out: List[Dict[str, Any]] = []
+        for q_idx_in_item, gt_a in enumerate(item.get("gt_anaphors", [])):
+            ant_toks = _ant_char_indices(gt_a["antecedent"])
+            if not ant_toks:
+                continue
+            target_k = int(gt_a.get("clause_k", -1))
+            ana_str = gt_a["anaphor"].lower().strip()
+
+            matched_k = -1
+            matched_qi = -1
+            search_ks = [target_k] if 1 <= target_k < K else list(range(1, K))
+            for cand_k in search_ks + [kk for kk in range(1, K) if kk not in search_ks]:
+                act_idx = np.where(c_masks[cand_k] > 0.5)[0]
+                act_set = set(int(x) for x in act_idx.tolist())
+                q_ana_k = [int(x) for x in act_idx if _is_anaphor_token_at(clean_toks, int(x), act_set)]
+                for q_cand in q_ana_k:
+                    if re.sub(r"[^a-z']", "", clean_toks[q_cand]) == ana_str:
+                        matched_k = cand_k
+                        matched_qi = q_cand
+                        break
+                if matched_qi >= 0:
+                    break
+
+            used_clause_boundary = True
+            if matched_k >= 1 and matched_qi >= 0:
+                done_mask = np.clip(np.sum(c_masks[:matched_k], axis=0), 0.0, 1.0)
+                done_idx = np.where(done_mask > 0.5)[0]
+                act_idx = np.where(c_masks[matched_k] > 0.5)[0]
+                act_set = set(int(x) for x in act_idx.tolist())
+                q_ana_all = [int(x) for x in act_idx if _is_anaphor_token_at(clean_toks, int(x), act_set)]
+                eff_c_masks = c_masks
+                eff_aspects = c_aspects
+                eff_k = matched_k
+                A_2hop_use = A_2hop_clauses
+            else:
+                # Fallback for single-clause or OOV-unsplit external items (e.g. "from its place", "after opening it", "deliver it")
+                used_clause_boundary = False
+                max_ant_i = max(ant_toks)
+                q_cands = [
+                    ti
+                    for ti in range(max_ant_i + 1, L)
+                    if re.sub(r"[^a-z']", "", clean_toks[ti]) == ana_str
+                ]
+                if not q_cands:
+                    q_cands = [
+                        ti for ti in range(1, L) if re.sub(r"[^a-z']", "", clean_toks[ti]) == ana_str
+                    ]
+                if not q_cands:
+                    continue
+                matched_qi = int(q_cands[0])
+                done_idx = np.array(
+                    [ti for ti in range(1, matched_qi) if tok_spans[ti][1] > tok_spans[ti][0]],
+                    dtype=np.int64,
+                )
+                if len(done_idx) == 0:
+                    continue
+                m0 = np.zeros(L, dtype=np.float32)
+                m0[done_idx] = 1.0
+                m1 = np.zeros(L, dtype=np.float32)
+                m1[matched_qi:] = 1.0
+                eff_c_masks = [m0, m1]
+                eff_aspects = ["articulate", "place"]
+                eff_k = 1
+                q_ana_all = [matched_qi]
+                A_2hop_use = _compute_v39_clause_2hop_scores(
+                    A_headcond=A_headcond,
+                    tok_pieces=tok_pieces,
+                    word_ids=word_ids,
+                    clause_masks=eff_c_masks,
+                    is_causal_mask=True,
+                )
+
+            if len(done_idx) == 0:
+                continue
+
+            nom_idx, all_base_nps, np_span_of_tok = build_nominal_pool_and_base_nps(
+                done_idx=done_idx,
+                tok_pieces=tok_pieces,
+                word_ids=word_ids,
+                clause_masks=eff_c_masks,
+                active_k=eff_k,
+            )
+            v38_core_nom_idx, core_base_nps = filter_v38_core_argument_nominals(
+                nom_idx=nom_idx,
+                base_nps=all_base_nps,
+                tok_pieces=tok_pieces,
+                word_ids=word_ids,
+                clause_masks=eff_c_masks,
+                active_k=eff_k,
+            )
+
+            heads_raw_restr, _, _ = resolve_v39_clause_with_surviving_pools(
+                score_mat=A_raw,
+                q_ana=q_ana_all,
+                clean_toks=clean_toks,
+                core_nom_idx=v38_core_nom_idx,
+                core_base_nps=core_base_nps,
+                np_span_of_tok=np_span_of_tok,
+                clause_masks=eff_c_masks,
+                clause_aspects=eff_aspects,
+                active_k=eff_k,
+            )
+            heads_1hop, _, _ = resolve_v39_clause_with_surviving_pools(
+                score_mat=A_headcond,
+                q_ana=q_ana_all,
+                clean_toks=clean_toks,
+                core_nom_idx=v38_core_nom_idx,
+                core_base_nps=core_base_nps,
+                np_span_of_tok=np_span_of_tok,
+                clause_masks=eff_c_masks,
+                clause_aspects=eff_aspects,
+                active_k=eff_k,
+            )
+            heads_2hop, _, pools_2hop = resolve_v39_clause_with_surviving_pools(
+                score_mat=A_2hop_use,
+                q_ana=q_ana_all,
+                clean_toks=clean_toks,
+                core_nom_idx=v38_core_nom_idx,
+                core_base_nps=core_base_nps,
+                np_span_of_tok=np_span_of_tok,
+                clause_masks=eff_c_masks,
+                clause_aspects=eff_aspects,
+                active_k=eff_k,
+            )
+
+            surviving_spans = pools_2hop.get(matched_qi, [list(sp) for sp in core_base_nps if sp])
+            if not surviving_spans:
+                surviving_spans = [[int(done_idx[-1])]]
+            k_cand = len(surviving_spans)
+
+            # 1. raw_with_bos over `{0} U done_idx`
+            pref_pool_bos = np.unique(np.concatenate([np.array([0], dtype=np.int64), done_idx]))
+            sc_raw_bos = np.array(
+                [A_raw[matched_qi, int(di)] if int(di) <= matched_qi else A_raw[int(di), matched_qi] for di in pref_pool_bos],
+                dtype=np.float32,
+            )
+            pred_raw_bos = int(pref_pool_bos[int(np.argmax(sc_raw_bos))])
+
+            # 2. pure_sinkfree_no_symbolic: per-head + 2-hop over ALL prior non-BOS tokens `1..matched_qi-1`
+            #    (or `done_idx` if cataphoric) WITHOUT nominal filter, X-bar, or Principle-B!
+            unfiltered_non_bos = np.array([ti for ti in range(1, matched_qi) if tok_spans[ti][1] > tok_spans[ti][0]], dtype=np.int64)
+            if len(unfiltered_non_bos) == 0:
+                unfiltered_non_bos = done_idx
+            # Pure post-anaphor 2-hop without clause/nominal structure
+            pure_post = [
+                p
+                for p in range(matched_qi + 1, L)
+                if tok_spans[p][1] > tok_spans[p][0] and clean_toks[p].strip(",;:.!?()")
+            ]
+            pure_row = A_headcond[matched_qi, :].copy()
+            if pure_post:
+                pure_row = pure_row + (A_headcond[pure_post, matched_qi][:, None] * A_headcond[pure_post, :]).sum(axis=0)
+            sc_pure = np.array(
+                [pure_row[int(di)] if int(di) <= matched_qi else A_headcond[int(di), matched_qi] for di in unfiltered_non_bos],
+                dtype=np.float32,
+            )
+            pred_pure_no_sym = int(unfiltered_non_bos[int(np.argmax(sc_pure))])
+            # Check whole-word match for pure_sinkfree_no_symbolic (e.g. if it hits a subword of the gold noun!)
+            pred_pure_wid = word_ids[pred_pure_no_sym] if 0 <= pred_pure_no_sym < L else -1
+            ant_wids = {word_ids[t] for t in ant_toks if word_ids[t] >= 0}
+            hit_pure_no_sym = bool((pred_pure_no_sym in ant_toks) or (pred_pure_wid >= 0 and pred_pure_wid in ant_wids))
+
+            # 3. Symbolic-only baselines over `surviving_spans`
+            span_is_gold = [bool(any(int(t) in ant_toks for t in sp)) for sp in surviving_spans]
+            num_gold_in_pool = sum(1 for g in span_is_gold if g)
+            analytic_uniform_expected = float(num_gold_in_pool) / float(max(1, k_cand))
+            hit_sym_first = bool(span_is_gold[0])
+            hit_sym_recency = bool(span_is_gold[-1])
+
+            # 100-seed random evaluation + canonical seed 42
+            q_hash = int(hashlib.md5(f"{item.get('id', sent)}|{q_idx_in_item}".encode("utf-8")).hexdigest()[:6], 16)
+            rand_100_hits = []
+            for s_i in range(100):
+                r_pick = int(np.random.RandomState(10000 * s_i + (q_hash % 9973)).randint(0, k_cand))
+                rand_100_hits.append(bool(span_is_gold[r_pick]))
+            pick_seed42 = int(np.random.RandomState(42 + (q_hash % 9973)).randint(0, k_cand))
+            hit_sym_rand42 = bool(span_is_gold[pick_seed42])
+
+            pred_raw_restr = int(heads_raw_restr.get(matched_qi, surviving_spans[-1][-1]))
+            pred_1hop = int(heads_1hop.get(matched_qi, surviving_spans[-1][-1]))
+            pred_2hop = int(heads_2hop.get(matched_qi, surviving_spans[-1][-1]))
+
+            rows_out.append(
+                {
+                    "id": item.get("id", ""),
+                    "category": item.get("category", ""),
+                    "anaphor": ana_str,
+                    "antecedent": gt_a["antecedent"],
+                    "used_frozen_v38_clause_boundary": used_clause_boundary,
+                    "num_all_prior_base_nps": len(all_base_nps),
+                    "num_core_xbar_base_nps": len(core_base_nps),
+                    "num_surviving_candidate_nps": k_cand,
+                    "is_singleton_pool": bool(k_cand == 1),
+                    "raw_bos_mass": float(A_raw[matched_qi, 0]),
+                    "symbolic_uniform_expected": analytic_uniform_expected,
+                    "symbolic_random_100seed_hits": rand_100_hits,
+                    "hits": {
+                        "raw_with_bos": bool(pred_raw_bos in ant_toks),
+                        "pure_sinkfree_no_symbolic": hit_pure_no_sym,
+                        "symbolic_first_np": hit_sym_first,
+                        "symbolic_random_seed42": hit_sym_rand42,
+                        "symbolic_recency": hit_sym_recency,
+                        "raw_cand_restricted": bool(pred_raw_restr in ant_toks),
+                        "sinkfree_1hop_headcond": bool(pred_1hop in ant_toks),
+                        "sinkfree_2hop_headcond": bool(pred_2hop in ant_toks),
+                    },
+                }
+            )
+        return rows_out
+
+    @staticmethod
+    def _summarize_factorized_rows(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+        n = len(rows)
+        if n == 0:
+            return {"num_queries": 0}
+        methods = (
+            "raw_with_bos",
+            "pure_sinkfree_no_symbolic",
+            "symbolic_first_np",
+            "symbolic_random_seed42",
+            "symbolic_recency",
+            "raw_cand_restricted",
+            "sinkfree_1hop_headcond",
+            "sinkfree_2hop_headcond",
+        )
+
+        def _agg_subset(sub: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+            if not sub:
+                return {"num_queries": 0}
+            d: Dict[str, Any] = {
+                m: round(100.0 * float(np.mean([1.0 if r["hits"][m] else 0.0 for r in sub])), 2)
+                for m in methods
+            }
+            d["symbolic_uniform"] = round(
+                100.0 * float(np.mean([float(r["symbolic_uniform_expected"]) for r in sub])), 2
+            )
+            seed_means = [
+                100.0 * float(np.mean([1.0 if r["symbolic_random_100seed_hits"][si] else 0.0 for r in sub]))
+                for si in range(100)
+            ]
+            d["symbolic_random_100seed_mean"] = round(float(np.mean(seed_means)), 2)
+            d["symbolic_random_100seed_std"] = round(float(np.std(seed_means)), 2)
+            return d
+
+        sing_rows = [r for r in rows if r["is_singleton_pool"]]
+        multi_rows = [r for r in rows if not r["is_singleton_pool"]]
+        clause_parsed_rows = [r for r in rows if r["used_frozen_v38_clause_boundary"]]
+
+        ours_vec = [bool(r["hits"]["sinkfree_2hop_headcond"]) for r in rows]
+        pvals: Dict[str, Any] = {}
+        for bm in (
+            "raw_with_bos",
+            "pure_sinkfree_no_symbolic",
+            "symbolic_random_seed42",
+            "symbolic_recency",
+            "raw_cand_restricted",
+            "sinkfree_1hop_headcond",
+        ):
+            pv, b_cnt, c_cnt = _mcnemar_exact_two_sided_p(
+                ours_vec, [bool(r["hits"][bm]) for r in rows]
+            )
+            pvals[bm] = {"p_two_sided": pv, "b_ours_only": b_cnt, "c_base_only": c_cnt}
+
+        multi_pvals: Dict[str, Any] = {}
+        if multi_rows:
+            ours_m = [bool(r["hits"]["sinkfree_2hop_headcond"]) for r in multi_rows]
+            for bm in (
+                "raw_with_bos",
+                "pure_sinkfree_no_symbolic",
+                "symbolic_random_seed42",
+                "symbolic_recency",
+                "raw_cand_restricted",
+                "sinkfree_1hop_headcond",
+            ):
+                pv, b_cnt, c_cnt = _mcnemar_exact_two_sided_p(
+                    ours_m, [bool(r["hits"][bm]) for r in multi_rows]
+                )
+                multi_pvals[bm] = {"p_two_sided": pv, "b_ours_only": b_cnt, "c_base_only": c_cnt}
+
+        return {
+            "num_queries": n,
+            "num_singleton_nominal_pool": len(sing_rows),
+            "num_multi_cand_nominal_pool": len(multi_rows),
+            "pct_singleton_nominal_pool": round(100.0 * float(len(sing_rows)) / float(n), 2),
+            "pct_multi_cand_nominal_pool": round(100.0 * float(len(multi_rows)) / float(n), 2),
+            "num_frozen_v38_clause_boundary_queries": len(clause_parsed_rows),
+            "mean_raw_bos_sink_mass": round(float(np.mean([r["raw_bos_mass"] for r in rows])), 4),
+            "overall_recall_at_1_pct": _agg_subset(rows),
+            "singleton_pool_recall_at_1_pct": _agg_subset(sing_rows),
+            "multi_candidate_pool_recall_at_1_pct": _agg_subset(multi_rows),
+            "frozen_v38_clause_boundary_recall_at_1_pct": _agg_subset(clause_parsed_rows),
+            "mcnemar_sinkfree_2hop_vs_baselines_overall": pvals,
+            "mcnemar_sinkfree_2hop_vs_baselines_multi_cand": multi_pvals,
+        }
+
+    @torch.inference_mode()
+    def eval_factorized_coref(
+        self,
+        datasets: Dict[str, Sequence[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
+        """
+        RPC `"eval_factorized_coref"` for v3.9 Part 1 & Part 2:
+        Evaluates the Symbolic-vs-Attention Factorized Coreference Decomposition across all 3 frozen
+        backbones (`paligemma_2b_pi05`, `paligemma_3b_base`, `qwen3_5_0_8b`) on multiple datasets!
+        """
+        t_all = time.perf_counter()
+
+        def _eval_pg_backbone(lm_module: Any) -> Dict[str, Any]:
+            sem_layers = list(range(8, min(16, len(lm_module.layers))))
+            out_by_ds: Dict[str, Any] = {}
+            lm_module.config._attn_implementation = "eager"
+            for li in sem_layers:
+                lm_module.layers[li].self_attn.config._attn_implementation = "eager"
+
+            for ds_name, items in datasets.items():
+                ds_rows: List[Dict[str, Any]] = []
+                for item in items:
+                    if not item.get("gt_anaphors"):
+                        continue
+                    sent = normalize_instruction_unicode(item["sentence"])
+                    try:
+                        enc = self.tokenizer(
+                            sent, return_tensors="pt", return_offsets_mapping=True, add_special_tokens=True
+                        )
+                        offs = [tuple(x) for x in enc["offset_mapping"][0].tolist()]
+                    except Exception:
+                        enc = self.tokenizer(sent, return_tensors="pt", add_special_tokens=True)
+                        offs = None
+                    ids_t = enc["input_ids"].to(self.device)
+                    msk_t = enc["attention_mask"].to(self.device)
+                    pieces = self.tokenizer.convert_ids_to_tokens(enc["input_ids"][0].tolist())
+                    spans, wids = align_tokens_to_text(sent, pieces, offset_mapping=offs)
+
+                    cap: List[torch.Tensor] = []
+                    hdls = [
+                        lm_module.layers[li].self_attn.register_forward_hook(
+                            lambda _m, _i, out: cap.append(out[1][0].detach().float())
+                        )
+                        for li in sem_layers
+                    ]
+                    try:
+                        _ = lm_module(
+                            input_ids=ids_t,
+                            attention_mask=msk_t,
+                            output_attentions=False,
+                            return_dict=True,
+                        )
+                    finally:
+                        for h in hdls:
+                            h.remove()
+                    L_p = len(pieces)
+                    heads_np = torch.stack(cap, dim=0).reshape(-1, L_p, L_p).cpu().numpy()
+                    ds_rows.extend(
+                        self._grade_factorized_item_on_heads(
+                            item=item,
+                            tok_pieces=pieces,
+                            tok_spans=spans,
+                            word_ids=wids,
+                            A_heads_sem=heads_np,
+                        )
+                    )
+                out_by_ds[ds_name] = self._summarize_factorized_rows(ds_rows)
+            return out_by_ds
+
+        # 1. PaliGemma-2B (pi05_libero_finetuned)
+        t0 = time.perf_counter()
+        pg2_res = _eval_pg_backbone(self.paligemma_lm)
+        pg2_sec = round(time.perf_counter() - t0, 2)
+
+        # 2. PaliGemma-3B-pt-224 / PI05-Base (zero extra GPU VRAM weight swap)
+        t0 = time.perf_counter()
+        base_st_path = Path(self.pi05_base_weights)
+        from safetensors import safe_open
+
+        saved_lm_sd = {k: v.detach().cpu().clone() for k, v in self.paligemma_lm.state_dict().items()}
+        saved_head_w = self._pwe.paligemma.lm_head.weight.detach().cpu().clone()
+        try:
+            base_sd: Dict[str, torch.Tensor] = {}
+            lp_base = "paligemma_with_expert.paligemma.model.language_model."
+            with safe_open(str(base_st_path), framework="pt", device="cpu") as sf:
+                for k in sf.keys():
+                    if k.startswith(lp_base):
+                        base_sd[k[len(lp_base) :]] = sf.get_tensor(k).to(
+                            device=self.device, dtype=saved_head_w.dtype
+                        )
+                w_head_base = sf.get_tensor("paligemma_with_expert.paligemma.lm_head.weight").to(
+                    device=self.device, dtype=saved_head_w.dtype
+                )
+            self.paligemma_lm.load_state_dict(base_sd, strict=False)
+            self._pwe.paligemma.lm_head.weight.data.copy_(w_head_base)
+            if hasattr(self.paligemma_lm, "embed_tokens"):
+                self.paligemma_lm.embed_tokens.weight.data.copy_(w_head_base)
+            pg3_res = _eval_pg_backbone(self.paligemma_lm)
+        finally:
+            restore_gpu_sd = {k: v.to(device=self.device) for k, v in saved_lm_sd.items()}
+            self.paligemma_lm.load_state_dict(restore_gpu_sd, strict=True)
+            self._pwe.paligemma.lm_head.weight.data.copy_(saved_head_w.to(device=self.device))
+            if hasattr(self.paligemma_lm, "embed_tokens"):
+                self.paligemma_lm.embed_tokens.weight.data.copy_(saved_head_w.to(device=self.device))
+            del saved_lm_sd, saved_head_w, restore_gpu_sd
+        pg3_sec = round(time.perf_counter() - t0, 2)
+
+        # 3. Qwen3.5-0.8B
+        t0 = time.perf_counter()
+        q_mod, q_tok = self._ensure_qwen_loaded()
+        q_lm = q_mod.model.language_model
+        q_full_idxs = [i for i, lyr in enumerate(q_lm.layers) if hasattr(lyr, "self_attn")]
+        q_sem_idxs = q_full_idxs[1 : max(2, len(q_full_idxs) - 1)]
+        q_lm.config._attn_implementation = "eager"
+        for li in q_sem_idxs:
+            q_lm.layers[li].self_attn.config._attn_implementation = "eager"
+
+        im_start_id = q_tok.convert_tokens_to_ids("<|im_start|>")
+        use_im_prefix = isinstance(im_start_id, int) and im_start_id >= 0
+        qw_res: Dict[str, Any] = {}
+        for ds_name, items in datasets.items():
+            ds_rows = []
+            for item in items:
+                if not item.get("gt_anaphors"):
+                    continue
+                sent = normalize_instruction_unicode(item["sentence"])
+                enc = q_tok(sent, return_tensors="pt", return_offsets_mapping=True, add_special_tokens=False)
+                raw_ids = enc["input_ids"][0].tolist()
+                raw_offs = [tuple(x) for x in enc["offset_mapping"][0].tolist()]
+                if use_im_prefix:
+                    ids_list = [int(im_start_id)] + raw_ids
+                    offs = [(0, 0)] + raw_offs
+                    pieces = ["<bos>"] + q_tok.convert_ids_to_tokens(raw_ids)
+                else:
+                    ids_list = raw_ids
+                    offs = raw_offs
+                    pieces = q_tok.convert_ids_to_tokens(raw_ids)
+                ids_t = torch.tensor([ids_list], dtype=torch.long, device=self.device)
+                msk_t = torch.ones_like(ids_t)
+                spans, wids = align_tokens_to_text(sent, pieces, offset_mapping=offs)
+
+                cap_q: List[torch.Tensor] = []
+                hdls_q = [
+                    q_lm.layers[li].self_attn.register_forward_hook(
+                        lambda _m, _i, out: cap_q.append(out[1][0].detach().float())
+                    )
+                    for li in q_sem_idxs
+                ]
+                try:
+                    _ = q_lm(input_ids=ids_t, attention_mask=msk_t)
+                finally:
+                    for h in hdls_q:
+                        h.remove()
+                L_p = len(pieces)
+                heads_q = torch.stack(cap_q, dim=0).reshape(-1, L_p, L_p).cpu().numpy()
+                ds_rows.extend(
+                    self._grade_factorized_item_on_heads(
+                        item=item,
+                        tok_pieces=pieces,
+                        tok_spans=spans,
+                        word_ids=wids,
+                        A_heads_sem=heads_q,
+                    )
+                )
+            qw_res[ds_name] = self._summarize_factorized_rows(ds_rows)
+        qw_sec = round(time.perf_counter() - t0, 2)
+
+        return {
+            "ok": True,
+            "runtime_sec": round(time.perf_counter() - t_all, 2),
+            "backbones": {
+                "paligemma_2b_pi05": {
+                    "label": "PaliGemma-2B (pi05_libero_finetuned, Layers 9-16 x 8H)",
+                    "runtime_sec": pg2_sec,
+                    "datasets": pg2_res,
+                },
+                "paligemma_3b_base": {
+                    "label": "PaliGemma-3B-pt-224 / PI05-Base (Pre-Robot-Finetuning, Layers 9-16 x 8H)",
+                    "runtime_sec": pg3_sec,
+                    "datasets": pg3_res,
+                },
+                "qwen3_5_0_8b": {
+                    "label": "Qwen3.5-0.8B (Hybrid GatedDeltaNet + Mid-Upper Full-Attn Layers)",
+                    "runtime_sec": qw_sec,
+                    "datasets": qw_res,
+                },
+            },
+        }
+
+    @torch.inference_mode()
+    def eval_gap_benchmark(
+        self,
+        gap_tsv_path: str = "/home/linjunnuo/research/datasets_external/gap-test.tsv",
+        batch_size: int = 16,
+    ) -> Dict[str, Any]:
+        """
+        RPC `"eval_gap_benchmark"` for v3.9 Part 2:
+        Evaluates all 3 frozen backbones (`paligemma_2b_pi05`, `paligemma_3b_base`, `qwen3_5_0_8b`)
+        zero-shot on Google `GAP` (`gap-test.tsv`, 2,000 human Wikipedia passages, Webster et al., TACL 2018)
+        using fast right-padded `bf16` mini-batched attention extraction across all 9 required methods.
+        """
+        t_all = time.perf_counter()
+        tsv_file = Path(gap_tsv_path)
+        if not tsv_file.is_file():
+            raise FileNotFoundError(f"GAP test TSV not found: {tsv_file}")
+
+        with tsv_file.open("r", encoding="utf-8") as f:
+            raw_rows = list(csv.DictReader(f, delimiter="\t"))
+
+        cat_counts = {
+            "total_rows": len(raw_rows),
+            "neither_true": 0,
+            "both_true": 0,
+            "cataphoric_single_gold": 0,
+            "causal_anaphoric_single_gold": 0,
+            "causal_anaphoric_masculine": 0,
+            "causal_anaphoric_feminine": 0,
+        }
+        causal_single_rows: List[Dict[str, Any]] = []
+        causal_neither_rows: List[Dict[str, Any]] = []
+
+        for r in raw_rows:
+            a_coref = r["A-coref"].strip().upper() == "TRUE"
+            b_coref = r["B-coref"].strip().upper() == "TRUE"
+            p_off = int(r["Pronoun-offset"])
+            p_txt = r["Pronoun"]
+            a_off = int(r["A-offset"])
+            a_txt = r["A"]
+            b_off = int(r["B-offset"])
+            b_txt = r["B"]
+            is_causal_order = (a_off + len(a_txt) <= p_off) and (b_off + len(b_txt) <= p_off)
+            p_low = p_txt.strip().lower()
+            gender = "masculine" if p_low in ("he", "him", "his") else "feminine"
+
+            parsed_r = {
+                "id": r["ID"],
+                "text": r["Text"],
+                "pronoun": p_txt,
+                "gender": gender,
+                "p_off": p_off,
+                "p_end": p_off + len(p_txt),
+                "a_txt": a_txt,
+                "a_off": a_off,
+                "a_end": a_off + len(a_txt),
+                "a_coref": a_coref,
+                "b_txt": b_txt,
+                "b_off": b_off,
+                "b_end": b_off + len(b_txt),
+                "b_coref": b_coref,
+            }
+            if (not a_coref) and (not b_coref):
+                cat_counts["neither_true"] += 1
+                if is_causal_order:
+                    causal_neither_rows.append(parsed_r)
+            elif a_coref and b_coref:
+                cat_counts["both_true"] += 1
+            elif not is_causal_order:
+                cat_counts["cataphoric_single_gold"] += 1
+            else:
+                cat_counts["causal_anaphoric_single_gold"] += 1
+                if gender == "masculine":
+                    cat_counts["causal_anaphoric_masculine"] += 1
+                else:
+                    cat_counts["causal_anaphoric_feminine"] += 1
+                causal_single_rows.append(parsed_r)
+
+        eval_pool = causal_single_rows + causal_neither_rows
+
+        def _evaluate_backbone_on_gap(
+            lm_module: Any,
+            tok_obj: Any,
+            layer_indices: Sequence[int],
+            prepend_tok_id: Optional[int],
+            pad_tok_id: int,
+        ) -> Dict[str, Any]:
+            t_b0 = time.perf_counter()
+            lm_module.config._attn_implementation = "eager"
+            for li in layer_indices:
+                lm_module.layers[li].self_attn.config._attn_implementation = "eager"
+
+            prepared: List[Dict[str, Any]] = []
+            for idx_item, gr in enumerate(eval_pool):
+                txt = gr["text"]
+                add_sp = prepend_tok_id is None
+                enc = tok_obj(txt, return_offsets_mapping=True, add_special_tokens=add_sp)
+                ids_1d = list(enc["input_ids"])
+                offs_1d = [tuple(x) for x in enc["offset_mapping"]]
+                if prepend_tok_id is not None:
+                    ids_1d = [int(prepend_tok_id)] + ids_1d
+                    offs_1d = [(0, 0)] + offs_1d
+                pieces = tok_obj.convert_ids_to_tokens(ids_1d)
+                if prepend_tok_id is not None and pieces:
+                    pieces[0] = "<bos>"
+                L_seq = len(ids_1d)
+
+                def _span_tok_idxs(c_lo: int, c_hi: int, filter_det: bool) -> List[int]:
+                    raw_m = [
+                        ti
+                        for ti, (ts, te) in enumerate(offs_1d)
+                        if ti >= 1 and te > ts and max(int(ts), c_lo) < min(int(te), c_hi)
+                    ]
+                    if not filter_det or len(raw_m) <= 1:
+                        return raw_m
+                    filt = [
+                        ti
+                        for ti in raw_m
+                        if re.sub(r"[^a-z0-9]", "", pieces[ti].lstrip("▁Ġ").lower())
+                        not in ("", "the", "a", "an")
+                    ]
+                    return filt if filt else raw_m
+
+                q_idxs = _span_tok_idxs(gr["p_off"], gr["p_end"], filter_det=False)
+                a_idxs = _span_tok_idxs(gr["a_off"], gr["a_end"], filter_det=True)
+                b_idxs = _span_tok_idxs(gr["b_off"], gr["b_end"], filter_det=True)
+                if not (q_idxs and a_idxs and b_idxs):
+                    continue
+
+                q_last = max(q_idxs)
+                # Intra-sentence post-pronoun boundary (up to sentence-closing period/question/exclamation/newline)
+                sent_end_char = len(txt)
+                for m_end in re.finditer(r"[.!?\n]", txt[gr["p_end"] :]):
+                    ch_pos = gr["p_end"] + m_end.start()
+                    # Avoid splitting on single-letter initial periods like "J. K."
+                    prev_seg = txt[max(0, ch_pos - 3) : ch_pos]
+                    if txt[ch_pos] == "." and re.search(r"(?:^|\s)[A-Z]$", prev_seg):
+                        continue
+                    sent_end_char = ch_pos
+                    break
+
+                post_idxs: List[int] = []
+                for ti in range(q_last + 1, L_seq):
+                    ts, te = offs_1d[ti]
+                    if te <= ts:
+                        continue
+                    if ts >= sent_end_char:
+                        break
+                    clean_p = re.sub(r"[^a-z0-9']", "", pieces[ti].lstrip("▁Ġ").lower())
+                    if clean_p and clean_p not in ("the", "a", "an"):
+                        post_idxs.append(ti)
+
+                prepared.append(
+                    {
+                        "orig_idx": idx_item,
+                        "meta": gr,
+                        "ids": ids_1d,
+                        "len": L_seq,
+                        "q_idxs": q_idxs,
+                        "a_idxs": a_idxs,
+                        "b_idxs": b_idxs,
+                        "post_idxs": post_idxs,
+                    }
+                )
+
+            # Sort by sequence length for tight right-padded mini-batching
+            order = sorted(range(len(prepared)), key=lambda ii: prepared[ii]["len"])
+            scored_records: Dict[int, Dict[str, Any]] = {}
+            bsz = max(1, int(batch_size))
+
+            for b_start in range(0, len(order), bsz):
+                b_indices = order[b_start : b_start + bsz]
+                batch_items = [prepared[ii] for ii in b_indices]
+                B_cur = len(batch_items)
+                L_max = max(it["len"] for it in batch_items)
+
+                ids_mat = torch.full((B_cur, L_max), int(pad_tok_id), dtype=torch.long, device=self.device)
+                msk_mat = torch.zeros((B_cur, L_max), dtype=torch.long, device=self.device)
+                for bi, it in enumerate(batch_items):
+                    l_i = it["len"]
+                    ids_mat[bi, :l_i] = torch.tensor(it["ids"], dtype=torch.long, device=self.device)
+                    msk_mat[bi, :l_i] = 1
+
+                cap_layers: List[torch.Tensor] = []
+                hdls = [
+                    lm_module.layers[li].self_attn.register_forward_hook(
+                        lambda _m, _i, out: cap_layers.append(out[1].detach().float())
+                    )
+                    for li in layer_indices
+                ]
+                try:
+                    _ = lm_module(input_ids=ids_mat, attention_mask=msk_mat)
+                finally:
+                    for h in hdls:
+                        h.remove()
+
+                # cap_layers: list of [B, H, L_max, L_max] -> W_flat: [B, M_heads, L_max, L_max]
+                W_stack = torch.stack(cap_layers, dim=1)
+                B_s, N_l, N_h, _, _ = W_stack.shape
+                W_flat = W_stack.reshape(B_s, N_l * N_h, L_max, L_max)
+
+                A_raw_b = W_flat.mean(dim=1)  # [B, L_max, L_max]
+                bos_mean = A_raw_b[:, :, 0:1]
+                A_post_b = torch.zeros_like(A_raw_b)
+                A_post_b[:, :, 1:] = A_raw_b[:, :, 1:] / (1.0 - bos_mean).clamp_min(1e-6)
+                A_post_b[:, 0, :] = 0.0
+
+                non_sink = 1.0 - W_flat[:, :, :, 0:1]  # [B, M, L_max, 1]
+                tilde_W = torch.zeros_like(W_flat)
+                tilde_W[:, :, :, 1:] = W_flat[:, :, :, 1:] / non_sink.clamp_min(1e-6)
+                tilde_W[:, :, 0, :] = 0.0
+                act_w = (non_sink >= 0.02).to(torch.float32)
+                act_cnt = act_w.sum(dim=1)  # [B, L_max, 1]
+                w_sum = (tilde_W * act_w).sum(dim=1)
+                fb_mean = tilde_W.mean(dim=1)
+                A_hc_b = torch.where(act_cnt >= 1.0, w_sum / act_cnt.clamp_min(1.0), fb_mean)
+                A_hc_b[:, 0, :] = 0.0
+                A_hc_b[:, :, 0] = 0.0
+
+                A_raw_np = A_raw_b.cpu().numpy()
+                A_post_np = A_post_b.cpu().numpy()
+                A_hc_np = A_hc_b.cpu().numpy()
+                del cap_layers, W_stack, W_flat, A_raw_b, A_post_b, tilde_W, A_hc_b
+
+                for bi, it in enumerate(batch_items):
+                    l_i = it["len"]
+                    q_idxs = it["q_idxs"]
+                    a_idxs = it["a_idxs"]
+                    b_idxs = it["b_idxs"]
+                    post_idxs = it["post_idxs"]
+                    gr = it["meta"]
+
+                    raw_m = A_raw_np[bi, :l_i, :l_i]
+                    post_m = A_post_np[bi, :l_i, :l_i]
+                    hc_m = A_hc_np[bi, :l_i, :l_i]
+
+                    raw_q_row = raw_m[q_idxs, :].mean(axis=0)
+                    post_q_row = post_m[q_idxs, :].mean(axis=0)
+                    hc_q_row = hc_m[q_idxs, :].mean(axis=0)
+
+                    if post_idxs:
+                        w_pq = hc_m[np.ix_(post_idxs, q_idxs)].mean(axis=1)[:, None]  # [P, 1]
+                        hop2_row = (w_pq * hc_m[post_idxs, :]).sum(axis=0)
+                    else:
+                        hop2_row = np.zeros(l_i, dtype=np.float32)
+                    s2hop_row = hc_q_row + hop2_row
+
+                    bos_sc = float(raw_q_row[0])
+                    raw_a = float(np.max(raw_q_row[a_idxs]))
+                    raw_b = float(np.max(raw_q_row[b_idxs]))
+                    post_a = float(np.max(post_q_row[a_idxs]))
+                    post_b = float(np.max(post_q_row[b_idxs]))
+                    hc1_a = float(np.max(hc_q_row[a_idxs]))
+                    hc1_b = float(np.max(hc_q_row[b_idxs]))
+                    hc2_a = float(np.max(s2hop_row[a_idxs]))
+                    hc2_b = float(np.max(s2hop_row[b_idxs]))
+                    hc2_mean_a = float(np.mean(s2hop_row[a_idxs]))
+                    hc2_mean_b = float(np.mean(s2hop_row[b_idxs]))
+
+                    a_is_earlier = gr["a_off"] <= gr["b_off"]
+                    # Binary (pred_A, pred_B) decisions for official GAP pairwise F1 & exact accuracy
+                    if bos_sc >= max(raw_a, raw_b):
+                        dec_raw_bos = (False, False)
+                    elif raw_a >= raw_b:
+                        dec_raw_bos = (True, False)
+                    else:
+                        dec_raw_bos = (False, True)
+
+                    scored_records[it["orig_idx"]] = {
+                        "meta": gr,
+                        "bos_sink_mass": bos_sc,
+                        "decisions": {
+                            "raw_with_bos": dec_raw_bos,
+                            "first_mention_A": (True, False) if a_is_earlier else (False, True),
+                            "recency_mention_B": (False, True) if a_is_earlier else (True, False),
+                            "raw_cand_no_bos": (True, False) if raw_a >= raw_b else (False, True),
+                            "sinkfree_1hop_postmean": (True, False) if post_a >= post_b else (False, True),
+                            "sinkfree_headcond_1hop": (True, False) if hc1_a >= hc1_b else (False, True),
+                            "sinkfree_headcond_2hop": (True, False) if hc2_a >= hc2_b else (False, True),
+                            "sinkfree_headcond_2hop_meansubword": (
+                                (True, False) if hc2_mean_a >= hc2_mean_b else (False, True)
+                            ),
+                        },
+                    }
+
+            # Deterministic RNG(42) + 100-seed random baseline over ordered causal_single_rows
+            single_recs = [
+                scored_records[idx_i]
+                for idx_i in range(len(causal_single_rows))
+                if idx_i in scored_records
+            ]
+            all_causal_recs = [
+                scored_records[idx_i]
+                for idx_i in range(len(eval_pool))
+                if idx_i in scored_records
+            ]
+
+            rng42 = np.random.RandomState(42)
+            for rec in all_causal_recs:
+                pick_a = bool(rng42.randint(0, 2) == 0)
+                rec["decisions"]["symbolic_random_seeded"] = (pick_a, not pick_a)
+
+            def _pair_f1(recs_sub: Sequence[Dict[str, Any]], m_key: str) -> float:
+                tp = fp = fn = 0
+                for rc in recs_sub:
+                    pa, pb = rc["decisions"][m_key]
+                    ga, gb = rc["meta"]["a_coref"], rc["meta"]["b_coref"]
+                    for p_v, g_v in ((pa, ga), (pb, gb)):
+                        if p_v and g_v:
+                            tp += 1
+                        elif p_v and (not g_v):
+                            fp += 1
+                        elif (not p_v) and g_v:
+                            fn += 1
+                denom = 2 * tp + fp + fn
+                return round(100.0 * (2.0 * tp) / float(denom), 2) if denom > 0 else 0.0
+
+            def _hit_vec(recs_sub: Sequence[Dict[str, Any]], m_key: str) -> List[bool]:
+                out_h: List[bool] = []
+                for rc in recs_sub:
+                    pa, pb = rc["decisions"][m_key]
+                    ga, gb = rc["meta"]["a_coref"], rc["meta"]["b_coref"]
+                    out_h.append(bool((pa == ga) and (pb == gb)))
+                return out_h
+
+            masc_recs = [r for r in single_recs if r["meta"]["gender"] == "masculine"]
+            fem_recs = [r for r in single_recs if r["meta"]["gender"] == "feminine"]
+
+            method_keys = (
+                "raw_with_bos",
+                "symbolic_random_seeded",
+                "first_mention_A",
+                "recency_mention_B",
+                "raw_cand_no_bos",
+                "sinkfree_1hop_postmean",
+                "sinkfree_headcond_1hop",
+                "sinkfree_headcond_2hop",
+                "sinkfree_headcond_2hop_meansubword",
+            )
+            methods_summary: Dict[str, Any] = {
+                "symbolic_uniform_chance": {
+                    "accuracy_pct": 50.0,
+                    "overall_f1_pct": 50.0,
+                    "masculine_f1_pct": 50.0,
+                    "feminine_f1_pct": 50.0,
+                    "gender_bias_f_over_m": 1.0,
+                    "full_causal_with_neither_f1_pct": round(
+                        100.0 * float(len(single_recs)) / float(len(single_recs) + len(all_causal_recs)), 2
+                    )
+                    if all_causal_recs
+                    else 0.0,
+                }
+            }
+            hits_by_m: Dict[str, List[bool]] = {}
+            for mk in method_keys:
+                hv = _hit_vec(single_recs, mk)
+                hits_by_m[mk] = hv
+                acc = round(100.0 * float(np.mean([1.0 if x else 0.0 for x in hv])), 2) if hv else 0.0
+                ov_f1 = _pair_f1(single_recs, mk)
+                m_f1 = _pair_f1(masc_recs, mk)
+                f_f1 = _pair_f1(fem_recs, mk)
+                full_f1 = _pair_f1(all_causal_recs, mk)
+                methods_summary[mk] = {
+                    "accuracy_pct": acc,
+                    "overall_f1_pct": ov_f1,
+                    "masculine_f1_pct": m_f1,
+                    "feminine_f1_pct": f_f1,
+                    "gender_bias_f_over_m": round(f_f1 / max(m_f1, 1e-6), 4) if m_f1 > 0 else None,
+                    "full_causal_with_neither_f1_pct": full_f1,
+                }
+
+            # 100-seed random distribution on single_recs
+            rand100 = []
+            n_sing = len(single_recs)
+            gold_is_a = np.array([1 if r["meta"]["a_coref"] else 0 for r in single_recs], dtype=np.int32)
+            for si in range(100):
+                draws = np.random.RandomState(1000 + si).randint(0, 2, size=n_sing)
+                rand100.append(100.0 * float(np.mean(draws == gold_is_a)))
+            methods_summary["symbolic_random_seeded"]["random_100seed_mean_pct"] = round(float(np.mean(rand100)), 2)
+            methods_summary["symbolic_random_seeded"]["random_100seed_std_pct"] = round(float(np.std(rand100)), 2)
+
+            ours_hv = hits_by_m["sinkfree_headcond_2hop"]
+            mcnemar_2hop: Dict[str, Any] = {}
+            for bm in (
+                "raw_with_bos",
+                "symbolic_random_seeded",
+                "first_mention_A",
+                "recency_mention_B",
+                "raw_cand_no_bos",
+                "sinkfree_headcond_1hop",
+            ):
+                pv, b_c, c_c = _mcnemar_exact_two_sided_p(ours_hv, hits_by_m[bm])
+                mcnemar_2hop[bm] = {"p_two_sided": pv, "b_ours_only": b_c, "c_base_only": c_c}
+
+            ours_1hop_hv = hits_by_m["sinkfree_headcond_1hop"]
+            mcnemar_1hop: Dict[str, Any] = {}
+            for bm in ("raw_with_bos", "symbolic_random_seeded", "recency_mention_B", "raw_cand_no_bos"):
+                pv, b_c, c_c = _mcnemar_exact_two_sided_p(ours_1hop_hv, hits_by_m[bm])
+                mcnemar_1hop[bm] = {"p_two_sided": pv, "b_ours_only": b_c, "c_base_only": c_c}
+
+            return {
+                "runtime_sec": round(time.perf_counter() - t_b0, 2),
+                "num_evaluated_causal_single_gold": len(single_recs),
+                "num_evaluated_masculine": len(masc_recs),
+                "num_evaluated_feminine": len(fem_recs),
+                "num_evaluated_causal_with_neither": len(all_causal_recs),
+                "mean_raw_bos_sink_mass": round(
+                    float(np.mean([r["bos_sink_mass"] for r in single_recs])), 4
+                )
+                if single_recs
+                else 0.0,
+                "methods": methods_summary,
+                "mcnemar_sinkfree_headcond_2hop_vs_baselines": mcnemar_2hop,
+                "mcnemar_sinkfree_headcond_1hop_vs_baselines": mcnemar_1hop,
+            }
+
+        pg_pad_id = int(self.tokenizer.pad_token_id if self.tokenizer.pad_token_id is not None else 0)
+        pg_sem_layers = list(range(8, min(16, len(self.paligemma_lm.layers))))
+
+        # 1. PaliGemma-2B (pi05_libero_finetuned)
+        print("[ACL2027-Server] Running Google GAP benchmark on PaliGemma-2B (pi05_libero_finetuned)...", flush=True)
+        gap_pg2 = _evaluate_backbone_on_gap(
+            lm_module=self.paligemma_lm,
+            tok_obj=self.tokenizer,
+            layer_indices=pg_sem_layers,
+            prepend_tok_id=None,
+            pad_tok_id=pg_pad_id,
+        )
+
+        # 2. PaliGemma-3B-pt-224 / PI05-Base
+        print("[ACL2027-Server] Running Google GAP benchmark on PaliGemma-3B-pt-224 / PI05-Base...", flush=True)
+        from safetensors import safe_open
+
+        base_st_path = Path(self.pi05_base_weights)
+        saved_lm_sd = {k: v.detach().cpu().clone() for k, v in self.paligemma_lm.state_dict().items()}
+        saved_head_w = self._pwe.paligemma.lm_head.weight.detach().cpu().clone()
+        try:
+            base_sd: Dict[str, torch.Tensor] = {}
+            lp_base = "paligemma_with_expert.paligemma.model.language_model."
+            with safe_open(str(base_st_path), framework="pt", device="cpu") as sf:
+                for k in sf.keys():
+                    if k.startswith(lp_base):
+                        base_sd[k[len(lp_base) :]] = sf.get_tensor(k).to(
+                            device=self.device, dtype=saved_head_w.dtype
+                        )
+                w_head_base = sf.get_tensor("paligemma_with_expert.paligemma.lm_head.weight").to(
+                    device=self.device, dtype=saved_head_w.dtype
+                )
+            self.paligemma_lm.load_state_dict(base_sd, strict=False)
+            self._pwe.paligemma.lm_head.weight.data.copy_(w_head_base)
+            if hasattr(self.paligemma_lm, "embed_tokens"):
+                self.paligemma_lm.embed_tokens.weight.data.copy_(w_head_base)
+            gap_pg3 = _evaluate_backbone_on_gap(
+                lm_module=self.paligemma_lm,
+                tok_obj=self.tokenizer,
+                layer_indices=pg_sem_layers,
+                prepend_tok_id=None,
+                pad_tok_id=pg_pad_id,
+            )
+        finally:
+            restore_gpu_sd = {k: v.to(device=self.device) for k, v in saved_lm_sd.items()}
+            self.paligemma_lm.load_state_dict(restore_gpu_sd, strict=True)
+            self._pwe.paligemma.lm_head.weight.data.copy_(saved_head_w.to(device=self.device))
+            if hasattr(self.paligemma_lm, "embed_tokens"):
+                self.paligemma_lm.embed_tokens.weight.data.copy_(saved_head_w.to(device=self.device))
+            del saved_lm_sd, saved_head_w, restore_gpu_sd
+
+        # 3. Qwen3.5-0.8B
+        print("[ACL2027-Server] Running Google GAP benchmark on Qwen3.5-0.8B...", flush=True)
+        q_mod, q_tok = self._ensure_qwen_loaded()
+        q_lm = q_mod.model.language_model
+        q_full_idxs = [i for i, lyr in enumerate(q_lm.layers) if hasattr(lyr, "self_attn")]
+        q_sem_idxs = q_full_idxs[1 : max(2, len(q_full_idxs) - 1)]
+        im_start_id = q_tok.convert_tokens_to_ids("<|im_start|>")
+        qw_prepend = int(im_start_id) if (isinstance(im_start_id, int) and im_start_id >= 0) else None
+        qw_pad = int(q_tok.pad_token_id if q_tok.pad_token_id is not None else q_tok.eos_token_id)
+        gap_qw = _evaluate_backbone_on_gap(
+            lm_module=q_lm,
+            tok_obj=q_tok,
+            layer_indices=q_sem_idxs,
+            prepend_tok_id=qw_prepend,
+            pad_tok_id=qw_pad,
+        )
+
+        return {
+            "ok": True,
+            "runtime_sec": round(time.perf_counter() - t_all, 2),
+            "dataset_path": str(tsv_file),
+            "row_categorization": cat_counts,
+            "backbones": {
+                "paligemma_2b_pi05": {
+                    "label": "PaliGemma-2B (pi05_libero_finetuned, Layers 9-16 x 8H)",
+                    **gap_pg2,
+                },
+                "paligemma_3b_base": {
+                    "label": "PaliGemma-3B-pt-224 / PI05-Base (Pre-Robot-Finetuning, Layers 9-16 x 8H)",
+                    **gap_pg3,
+                },
+                "qwen3_5_0_8b": {
+                    "label": "Qwen3.5-0.8B (Hybrid GatedDeltaNet + Mid-Upper Full-Attn Layers)",
+                    **gap_qw,
+                },
+            },
+        }
+
     def get_stats(self) -> Dict[str, Any]:
         v_alloc = (
             round(torch.cuda.memory_allocated(self.device) / (1024.0 * 1024.0), 1)
@@ -5221,6 +7170,11 @@ class PI05DiscourseEngine:
                 "mean_llm_rewrite_ms": (
                     round(float(np.mean(self.llm_rewrite_ms_log)), 2)
                     if self.llm_rewrite_ms_log
+                    else 0.0
+                ),
+                "mean_t0_coref_probe_ms": (
+                    round(float(np.mean(self.t0_coref_probe_ms_log)), 3)
+                    if self.t0_coref_probe_ms_log
                     else 0.0
                 ),
                 "mask_hook_calls_prefix": self.mask_hook_calls_prefix,
@@ -5340,6 +7294,23 @@ def run_server(args: argparse.Namespace) -> None:
                                 img_agent_u8=req.get("img_agent_u8"),
                                 img_wrist_u8=req.get("img_wrist_u8"),
                                 state8=req.get("state8"),
+                            )
+                        elif cmd == "eval_external_transducer":
+                            resp = engine.eval_external_transducer(
+                                sentences=req["sentences"],
+                                run_qwen=bool(req.get("run_qwen", True)),
+                            )
+                        elif cmd == "eval_factorized_coref":
+                            resp = engine.eval_factorized_coref(
+                                datasets=req["datasets"],
+                            )
+                        elif cmd == "eval_gap_benchmark":
+                            resp = engine.eval_gap_benchmark(
+                                gap_tsv_path=req.get(
+                                    "gap_tsv_path",
+                                    "/home/linjunnuo/research/datasets_external/gap-test.tsv",
+                                ),
+                                batch_size=int(req.get("batch_size", 16)),
                             )
                         elif cmd == "measure_pink_elephant_attention":
                             resp = engine.measure_pink_elephant_attention(

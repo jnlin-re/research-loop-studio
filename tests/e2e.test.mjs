@@ -57,7 +57,7 @@ async function runTests() {
     const htmlRes = await fetch(`${baseUrl}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
-    assert.ok(html.includes('AutoResearch Loop Studio'), 'Dashboard HTML should render');
+    assert.ok(html.includes('Research Loop Studio'), 'Dashboard HTML should render');
     assert.ok(html.includes('data-theme="light"'), 'Dashboard should default to Light Mode');
 
     // Check Project Root Git API
@@ -120,7 +120,7 @@ async function runTests() {
     const reportRes = await fetch(`${baseUrl}/api/runs/${mlRunId}/report`);
     assert.equal(reportRes.status, 200);
     const reportJson = await reportRes.json();
-    assert.ok(reportJson.markdown.includes('AutoResearch 闭环研究总结报告') && fs.existsSync(reportJson.reportPath), 'Report API must write REPORT.md');
+    assert.ok(reportJson.markdown.includes('Research 闭环研究总结报告') && fs.existsSync(reportJson.reportPath), 'Report API must write REPORT.md');
 
     // Verify per-iteration artifacts & diffs
     const iter3Res = await fetch(`${baseUrl}/api/runs/${mlRunId}/iterations/3`);

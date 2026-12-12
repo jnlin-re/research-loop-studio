@@ -73,6 +73,12 @@ VALID_METHODS = (
     "spnw_v50_k16",
     "spnw_v50_kin",
     "spnw_v50_k32",
+    "spnw_v51_k4",
+    "spnw_v51_k8",
+    "spnw_v51_k16",
+    "spnw_v51_kin",
+    "spnw_v51_k32",
+    "spnw_v51_k64",
     "spnw_global_flush",
 )
 
@@ -82,6 +88,15 @@ SPNW_V50_K_DEFAULTS: Dict[str, int] = {
     "spnw_v50_k16": 16,
     "spnw_v50_kin": 16,
     "spnw_v50_k32": 32,
+}
+
+SPNW_V51_K_DEFAULTS: Dict[str, int] = {
+    "spnw_v51_k4": 4,
+    "spnw_v51_k8": 8,
+    "spnw_v51_k16": 16,
+    "spnw_v51_kin": 16,
+    "spnw_v51_k32": 32,
+    "spnw_v51_k64": 64,
 }
 
 
@@ -216,8 +231,34 @@ def compute_image_block_stats(img_u8: np.ndarray, grid_n: int = 8) -> Tuple[np.n
     return b_std, b_mean
 
 
+def _compute_lag1_autocorr_2d(
+    seq_list: List[np.ndarray],
+) -> Tuple[Optional[float], Optional[float]]:
+    """
+    Compute empirical lag-1 temporal autocorrelation on clean conformal residual
+    sequences `[T, 64]` (requires `T >= 4` clean query steps):
+      - `block_lag1`: pooled within-block demeaned lag-1 autocorrelation across 64 blocks
+      - `frame_lag1`: lag-1 Pearson autocorrelation of the frame-mean residual series
+    """
+    if len(seq_list) < 4:
+        return None, None
+    arr = np.stack(seq_list, axis=0).astype(np.float64)  # [T, 64]
+    b_mean = arr.mean(axis=0, keepdims=True)
+    centered = arr - b_mean
+    num = float(np.sum(centered[:-1] * centered[1:]))
+    den = float(np.sum(centered * centered))
+    block_lag1 = round(float(np.clip(num / den, -1.0, 1.0)), 4) if den > 1e-12 else 0.0
+
+    f_series = arr.mean(axis=1)  # [T]
+    x0 = f_series[:-1] - f_series[:-1].mean()
+    x1 = f_series[1:] - f_series[1:].mean()
+    f_den = float(np.linalg.norm(x0) * np.linalg.norm(x1))
+    frame_lag1 = round(float(np.clip(np.dot(x0, x1) / f_den, -1.0, 1.0)), 4) if f_den > 1e-12 else 0.0
+    return block_lag1, frame_lag1
+
+
 # ---------------------------------------------------------------------------
-# SP-NW-Mem v4.5 Core Module (All Baselines + Proposed + Ablations)
+# SP-NW-Mem v4.5-v5.1 Core Module (All Baselines + Proposed + Ablations)
 # ---------------------------------------------------------------------------
 class SPNWMemV45:
     """
@@ -255,7 +296,9 @@ class SPNWMemV45:
 
         # Principled minimal hyperparameters (unified single spatial scale sigma_loc)
         is_v50 = method in SPNW_V50_K_DEFAULTS
-        default_k = SPNW_V50_K_DEFAULTS.get(method, 16)
+        is_v51 = method in SPNW_V51_K_DEFAULTS
+        is_v50_or_v51 = is_v50 or is_v51
+        default_k = SPNW_V51_K_DEFAULTS.get(method, SPNW_V50_K_DEFAULTS.get(method, 16))
         k_override = hp.get("K_override", hp.get("K", default_k))
         self.K = int(k_override) if k_override is not None else default_k
         self.lambda_rot = float(hp.get("lambda_rot", 0.10))
@@ -277,15 +320,17 @@ class SPNWMemV45:
         self.tau_flat = float(hp.get("tau_flat", 6.5))
         self.rho_dense = float(hp.get("rho_dense", 0.55))
         self.flat_area_min = float(hp.get("flat_area_min", 0.25))
-        # Kinematic-phase, covering-ball support, centered innovation, split-conformal gate & local tie-breaker:
-        self.use_kinematic_phase = is_v50 or method in (
+        # Kinematic-phase, covering-ball support, centered innovation, split-conformal gate,
+        # local tie-breaker, and v5.1 zero-new-hyperparameter Mack-Rosenblatt k-NN bandwidth:
+        self.use_variable_knn_bw = bool(hp.get("use_variable_knn_bw", is_v51))
+        self.use_kinematic_phase = is_v50_or_v51 or method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
             "spnw_v49_kin",
             "spnw_kin_no_abstain",
             "worldmem_kin",
         )
-        self.use_support_gate = is_v50 or method in (
+        self.use_support_gate = is_v50_or_v51 or method in (
             "spnw_v47_kin",
             "spnw_v48_kin",
             "spnw_v49_kin",
@@ -293,7 +338,7 @@ class SPNWMemV45:
             "worldmem_kin",
         )
         self.use_support_abstention = self.use_support_gate
-        self.use_freshness_weights = is_v50 or method in (
+        self.use_freshness_weights = is_v50_or_v51 or method in (
             "spnw_v45",
             "spnw_se3_abstain",
             "spnw_kin_no_abstain",
@@ -305,7 +350,7 @@ class SPNWMemV45:
         self.use_conformal_gate = bool(
             hp.get(
                 "use_conformal_gate",
-                is_v50 or method in ("wrist_only_mask", "per_block_hold"),
+                is_v50_or_v51 or method in ("wrist_only_mask", "per_block_hold"),
             )
         )
         self.conformal_alpha = float(hp.get("conformal_alpha", 0.01))
@@ -318,7 +363,7 @@ class SPNWMemV45:
         )
         default_gamma_e = 0.30 if self.use_centered_innovation else 0.12
         self.gamma_e = float(hp.get("gamma_e", default_gamma_e))
-        default_kappa_tie = 0.25 if (is_v50 or method == "spnw_v49_kin") else 0.0
+        default_kappa_tie = 0.25 if (is_v50_or_v51 or method == "spnw_v49_kin") else 0.0
         self.kappa_tie = float(hp.get("kappa_tie", default_kappa_tie))
         self.lambda_grip = float(hp.get("lambda_grip", hp.get("lambda_g", 4.0)))
         default_eta = 0.025 if method == "spnw_v47_kin" else 0.0
@@ -355,6 +400,7 @@ class SPNWMemV45:
 
         # Counters & telemetry
         self.step = 0
+        self.cumulative_queries: int = 0
         self.flush_log: List[Dict[str, Any]] = []
         self.shift_refresh_log: List[Dict[str, Any]] = []
         self.d_mins: List[float] = []
@@ -370,9 +416,45 @@ class SPNWMemV45:
         self.autogate_fp: int = 0
         self.autogate_tn: int = 0
         self.autogate_fn: int = 0
+        self.clean_frame_fp: int = 0
+        self.clean_frame_tn: int = 0
         self.corrupt_writes: int = 0
         self.corrupt_blocks_written: int = 0
+        self.sigma_eff_sum: float = 0.0
+        self.sigma_eff_count: int = 0
+        self.clean_s0_history: List[np.ndarray] = []
+        self.retrieve_ms_log: List[float] = []
         self.reset()
+
+    def reset_round_telemetry(self) -> None:
+        """
+        Reset per-episode/per-round telemetry counters while preserving the continuous
+        episodic memory bank (`slot_p, slot_g, slot_z, slot_w, slot_born, slot_updated`,
+        `cal_innov_buf, cal_ref_mean, last_conformal_taus`, and monotonic `self.step`).
+        """
+        self.flush_log.clear()
+        self.shift_refresh_log.clear()
+        self.d_mins.clear()
+        self.n_effs.clear()
+        self.substitutions = 0
+        self.approach_substitutions = 0
+        self.transport_substitutions = 0
+        self.phase_abstentions = 0
+        self.contact_abstentions = 0
+        self.phase_mismatch_abstentions = 0
+        self.total_queries = 0
+        self.autogate_tp = 0
+        self.autogate_fp = 0
+        self.autogate_tn = 0
+        self.autogate_fn = 0
+        self.clean_frame_fp = 0
+        self.clean_frame_tn = 0
+        self.corrupt_writes = 0
+        self.corrupt_blocks_written = 0
+        self.sigma_eff_sum = 0.0
+        self.sigma_eff_count = 0
+        self.clean_s0_history.clear()
+        self.retrieve_ms_log.clear()
 
     def reset(self) -> None:
         self.slot_p.clear()
@@ -389,23 +471,8 @@ class SPNWMemV45:
         self.cal_ref_mean = [None, None]
         self.last_conformal_taus = [0.0, 0.0]
         self.step = 0
-        self.flush_log.clear()
-        self.shift_refresh_log.clear()
-        self.d_mins.clear()
-        self.n_effs.clear()
-        self.substitutions = 0
-        self.approach_substitutions = 0
-        self.transport_substitutions = 0
-        self.phase_abstentions = 0
-        self.contact_abstentions = 0
-        self.phase_mismatch_abstentions = 0
-        self.total_queries = 0
-        self.autogate_tp = 0
-        self.autogate_fp = 0
-        self.autogate_tn = 0
-        self.autogate_fn = 0
-        self.corrupt_writes = 0
-        self.corrupt_blocks_written = 0
+        self.cumulative_queries = 0
+        self.reset_round_telemetry()
 
     def _compute_weights(
         self, p_t: torch.Tensor, g_t: float = 0.0774
@@ -437,8 +504,31 @@ class SPNWMemV45:
 
         d2_min = d2_eff.min()
         m = pm.shape[0]
-        # Numerically stable shifted log-kernel: -(d2 - d2_min)/(2*sigma^2) + log(w)
-        lk = -(d2_eff - d2_min).view(m, 1, 1) / (2.0 * self.sigma_loc * self.sigma_loc)
+
+        # Coherent local neighborhood around m_star = argmin(d2_eff) using existing sigma_flush = 2 * sigma_loc:
+        m_star = int(torch.argmin(d2_eff).item())
+        d2_star = se3_d2(pm, pm[m_star], self.lambda_rot)
+        if self.use_kinematic_phase and gm is not None:
+            dg_star = self.lambda_grip * (gm - gm[m_star]).abs()
+            d2_star = d2_star + dg_star * dg_star
+        coh_mask = d2_star <= (self.sigma_flush * self.sigma_flush)
+        coh_mask[m_star] = True
+        m_coh = int(coh_mask.sum().item())
+
+        # Zero-new-hyperparameter Mack & Rosenblatt (1979) k-NN variable-bandwidth refinement (v5.1):
+        if self.use_variable_knn_bw and m_coh >= 2:
+            top_k_val = int(self.top_k) if self.top_k is not None else 3
+            k_nn = min(max(2, top_k_val), m_coh)
+            d2_coh_sorted, _ = torch.sort(d2_eff[coh_mask])
+            d_knn = float(torch.sqrt(d2_coh_sorted[k_nn - 1].clamp(min=0.0)).item())
+            sigma_eff = min(self.sigma_loc, max(0.5 * self.sigma_loc, d_knn / math.sqrt(2.0)))
+        else:
+            sigma_eff = self.sigma_loc
+        self.sigma_eff_sum += float(sigma_eff)
+        self.sigma_eff_count += 1
+
+        # Numerically stable shifted log-kernel: -(d2 - d2_min)/(2*sigma_eff^2) + log(w)
+        lk = -(d2_eff - d2_min).view(m, 1, 1) / (2.0 * sigma_eff * sigma_eff)
         if self.use_freshness_weights:
             wm = torch.stack(self.slot_w, dim=0).clamp(min=self.w_min)  # [M, 2, 64]
             lk = lk + torch.log(wm)
@@ -452,15 +542,9 @@ class SPNWMemV45:
         else:
             lk = lk.expand(m, 2, self.n_blocks)
 
-        # Bounded Local-Cluster Refresh Tie-Breaker (`psi_tie == 0` identically outside `in_loc`, Eq. 2):
+        # Bounded Local-Cluster Refresh Tie-Breaker (`psi_tie == 0` identically outside `coh_mask`, Eq. 2):
         if self.kappa_tie > 0.0 and len(self.slot_updated) == m:
-            m_star = int(torch.argmin(d2_eff).item())
-            d2_star = se3_d2(pm, pm[m_star], self.lambda_rot)
-            if self.use_kinematic_phase and gm is not None:
-                dg_star = self.lambda_grip * (gm - gm[m_star]).abs()
-                d2_star = d2_star + dg_star * dg_star
-            in_loc = d2_star <= (self.sigma_flush * self.sigma_flush)
-            in_loc[m_star] = True
+            in_loc = coh_mask
             um = torch.tensor(self.slot_updated, device=self.device, dtype=torch.float32)
             du_loc = torch.where(
                 in_loc,
@@ -630,17 +714,19 @@ class SPNWMemV45:
 
             if e_cal_np is None:
                 continue
-            buf = self.cal_innov_buf[c_idx]
-            if len(buf) >= self.cal_max_len:
-                continue
-            if c_idx == 1 and d_min_mat > 0.5 * self.sigma_loc:
-                continue
             ec_vec = e_cal_np[c_idx].astype(np.float32)
             if c_idx == 0 and self.cal_ref_mean[0] is not None:
                 lum_shift = np.abs(b_mean_c.astype(np.float32) - self.cal_ref_mean[0]) / 96.0
                 s_vec = np.maximum(ec_vec, lum_shift)
             else:
                 s_vec = ec_vec
+            if c_idx == 0 and float(rail_c.mean()) < 0.20 and float(np.median(s_vec)) < 0.42:
+                self.clean_s0_history.append(s_vec.copy())
+            buf = self.cal_innov_buf[c_idx]
+            if len(buf) >= self.cal_max_len:
+                continue
+            if c_idx == 1 and d_min_mat > 0.5 * self.sigma_loc:
+                continue
             if float(rail_c.mean()) < 0.20 and float(np.median(s_vec)) < 0.42:
                 # Seed 64 initial stationary scores, then prioritize genuine clean arm-motion frames
                 # (`max(s_vec) >= 0.12`) so the 512-score conformal quantile captures ViT motion!
@@ -919,6 +1005,10 @@ class SPNWMemV45:
         self.autogate_fp += int(np.logical_and(pr, ~gt).sum())
         self.autogate_tn += int(np.logical_and(~pr, ~gt).sum())
         self.autogate_fn += int(np.logical_and(~pr, gt).sum())
+        for c in range(2):
+            if not bool(gt[c].any()):
+                self.clean_frame_fp += int(pr[c].sum())
+                self.clean_frame_tn += int((~pr[c]).sum())
 
     @torch.no_grad()
     def process_embeddings(
@@ -941,8 +1031,10 @@ class SPNWMemV45:
         """
         self.step += 1
         self.total_queries += 1
+        self.cumulative_queries += 1
 
         if self.method == "no_mem":
+            self.retrieve_ms_log.append(0.0)
             return emb_agent, emb_wrist, {
                 "substituted": False,
                 "occ_frac": 0.0,
@@ -981,8 +1073,9 @@ class SPNWMemV45:
         z_hat_blocks_cached: Optional[torch.Tensor] = None
         g_cached: int = 16
 
+        t_ret0 = time.perf_counter()
         if self.method == "wrist_only_mask":
-            pass
+            self.retrieve_ms_log.append(0.0)
         elif self.method == "per_block_hold":
             if self.last_valid_blocks is not None:
                 e_tr = compute_centered_innovation(z_live, self.last_valid_blocks.float())
@@ -993,12 +1086,14 @@ class SPNWMemV45:
                         ).item()
                     )
                 else:
+                    _ = float(e_tr[0, 0].item())
                     d_min_all = 0.0
                 d_min_kin = d_min_all
                 d_min_mat = d_min_all
                 d_min_mat_se3 = d_min_all
                 has_any_mature = self.step > self.mature_age
                 has_mature_near = has_any_mature and (d_min_mat <= self.tau_p)
+            self.retrieve_ms_log.append((time.perf_counter() - t_ret0) * 1000.0)
         elif self.method == "last_clean_hold":
             if self.last_clean_z is not None and self.last_clean_p is not None:
                 if self.use_centered_innovation:
@@ -1016,6 +1111,7 @@ class SPNWMemV45:
                 d_min_mat_se3 = d_min_all
                 has_any_mature = self.step > self.mature_age
                 has_mature_near = has_any_mature and (d_min_mat <= self.tau_p)
+            self.retrieve_ms_log.append((time.perf_counter() - t_ret0) * 1000.0)
         elif len(self.slot_p) > 0:
             a_ret, top_idx, d2_all, d_min_all, d_min_kin, n_eff = self._compute_weights(p_t, g_t=grip_aperture)
             z_hat_blocks_cached, desc_hat, g_cached = self._retrieve_native_and_desc(a_ret, top_idx)
@@ -1024,6 +1120,8 @@ class SPNWMemV45:
             else:
                 assert desc_live is not None
                 e_tr = torch.linalg.norm(desc_live - desc_hat, dim=-1)  # [2, 64] in [0, 2]
+            _ = float(e_tr[0, 0].item())
+            self.retrieve_ms_log.append((time.perf_counter() - t_ret0) * 1000.0)
             mature_idx = [
                 si for si, born in enumerate(self.slot_born) if (self.step - born) >= self.mature_age
             ]
@@ -1039,6 +1137,8 @@ class SPNWMemV45:
                 has_mature_near = d_min_mat <= self.tau_p
             self.d_mins.append(d_min_all)
             self.n_effs.append(n_eff)
+        else:
+            self.retrieve_ms_log.append(0.0)
 
         # Determine occlusion mask via oracle or Unified Zero-DNN Auto-Gate
         states = ["oracle", "oracle"]
@@ -1321,16 +1421,32 @@ class SPNWMemV45:
             n_slots_rep = len(self.slot_p)
 
         fpr = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
+        clean_fpr = (
+            float(self.clean_frame_fp / (self.clean_frame_fp + self.clean_frame_tn))
+            if (self.clean_frame_fp + self.clean_frame_tn) > 0
+            else 0.0
+        )
+        lag1_blk, lag1_frm = _compute_lag1_autocorr_2d(self.clean_s0_history)
+        mean_sigma_eff = (
+            round(self.sigma_eff_sum / float(self.sigma_eff_count), 5)
+            if self.sigma_eff_count > 0
+            else round(float(self.sigma_loc), 5)
+        )
 
         return {
             "method": self.method,
             "gate_mode": self.gate_mode,
             "K_capacity": self.K,
+            "use_variable_knn_bw": self.use_variable_knn_bw,
+            "sigma_eff_count": self.sigma_eff_count,
+            "mean_sigma_eff_m": mean_sigma_eff,
             "conformal_alpha": self.conformal_alpha if self.use_conformal_gate else None,
             "cal_buf_sizes": [len(self.cal_innov_buf[0]), len(self.cal_innov_buf[1])],
             "last_conformal_taus": list(self.last_conformal_taus),
             "num_slots": n_slots_rep,
             "mem_slots_mb": round(slots_bytes / (1024.0 * 1024.0), 3),
+            "cumulative_step": self.step,
+            "cumulative_queries": self.cumulative_queries,
             "total_queries": self.total_queries,
             "substitutions": self.substitutions,
             "approach_substitutions": self.approach_substitutions,
@@ -1350,12 +1466,23 @@ class SPNWMemV45:
             "autogate_tn": tn,
             "autogate_fn": fn,
             "autogate_fpr": round(fpr, 6),
+            "clean_frame_fp": self.clean_frame_fp,
+            "clean_frame_tn": self.clean_frame_tn,
+            "clean_frame_fpr": round(clean_fpr, 6),
+            "clean_residual_frames": len(self.clean_s0_history),
+            "lag1_block_autocorr": lag1_blk,
+            "lag1_frame_autocorr": lag1_frm,
             "autogate_precision": round(prec, 4) if (tp + fn) > 0 else None,
             "autogate_recall": round(rec, 4) if (tp + fn) > 0 else None,
             "autogate_f1": round(f1, 4) if (tp + fn) > 0 else None,
             "mean_d_min": round(float(np.mean(self.d_mins)), 4) if self.d_mins else 0.0,
             "mean_n_eff": round(float(np.mean(self.n_effs)), 3) if self.n_effs else 1.0,
+            "mean_retrieve_ms": round(float(np.mean(self.retrieve_ms_log)), 3) if self.retrieve_ms_log else 0.0,
+            "p95_retrieve_ms": round(float(np.quantile(self.retrieve_ms_log, 0.95)), 3) if self.retrieve_ms_log else 0.0,
         }
+
+    def get_episode_stats(self) -> Dict[str, Any]:
+        return self.get_stats()
 
 
 # ---------------------------------------------------------------------------
@@ -1605,20 +1732,36 @@ class PI05SPNWEngine:
         gate_mode: str,
         ep_seed: int,
         hyperparams: Optional[Dict[str, Any]] = None,
+        keep_memory: bool = False,
     ) -> Dict[str, Any]:
         self.ep_seed = int(ep_seed)
-        self.mem = SPNWMemV45(
-            method=method,
-            gate_mode=gate_mode,
-            device=str(self.device),
-            hyperparams=hyperparams,
-        )
+        if (
+            keep_memory
+            and self.mem is not None
+            and self.mem.method == method
+            and self.mem.gate_mode == gate_mode
+        ):
+            self.mem.reset_round_telemetry()
+            kept = True
+        else:
+            self.mem = SPNWMemV45(
+                method=method,
+                gate_mode=gate_mode,
+                device=str(self.device),
+                hyperparams=hyperparams,
+            )
+            kept = False
         if hasattr(self.policy, "reset"):
             self.policy.reset()
         self.act_ms_log.clear()
         self.obs_ms_log.clear()
         self._last_step_info = {}
-        return {"ok": True}
+        return {
+            "ok": True,
+            "kept_memory": kept,
+            "num_slots": len(self.mem.slot_p),
+            "cumulative_step": self.mem.step,
+        }
 
     @torch.inference_mode()
     def observe_only(
@@ -1932,6 +2075,7 @@ def run_server(args: argparse.Namespace) -> None:
                                 gate_mode=req.get("gate_mode", "auto"),
                                 ep_seed=req.get("ep_seed", 0),
                                 hyperparams=req.get("hyperparams"),
+                                keep_memory=bool(req.get("keep_memory", False)),
                             )
                         elif cmd == "observe_only":
                             resp = engine.observe_only(

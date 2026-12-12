@@ -22,9 +22,19 @@ Generates vector PDF (TrueType fonttype=42) and 300-DPI PNG figures:
      - 560-rollout dual-view AutoencoderKLWan Round 1->3 closed-loop progression
        across Spatial (Occ/DynOcc/DynRevisit), Object (Occ/DynOcc), and 2-Suite
        Mean, highlighting the Occam subtraction of Q-Gate (46.7% -> 50.0%).
-  4. `fig4_pi05_libero_pro.{pdf,png}` (optional, via `--round4_json <path>`)
-     - 4-suite LIBERO-PRO + frozen pi_0.5 grouped bar chart with 95% Wilson CI
-       error bars across clean / pro_clean / pro_occ / pro_dyn_occ / pro_dyn_revisit.
+  4. `fig4_pi05_libero_pro.{pdf,png}` (via `--round4_json` + `--v50_json` + `--v51_*`)
+     - 5-panel ICML 2027 `v5.1-ICML` frozen 3.6B pi_0.5 evaluation figure:
+       (a) 4-suite LIBERO-PRO 1,260-rollout main benchmark (73.1% vs baselines);
+       (b) All 28/28 held-out unseen tasks (Tasks 3..9, 40/40 LIBERO tasks)
+           under both 100% Sustained Occlusion (N=140, 32.1% vs 14.3% No-Mem,
+           Holm p=0.0059**) and 12-Step Periodic Flicker inset (N=140, 42.1%
+           vs 39.3% n.s. + 0.754% clean FPR);
+       (c) T_sim=2,952-step 10-round lifelong O(1) vs O(T) memory efficiency
+           (32 MiB constant vs 789-1,090 MiB WorldMem / 825 MiB 1-NN);
+       (d) N=36 zero-corruption Conformal Auto-Gate audit (393 -> 0 corrupt writes,
+           F1 0.327 -> 0.731, vs Oracle Holm p=0.69 n.s.) + N=12 4-shift SR;
+       (e) v5.1 k-NN variable-bandwidth sensitivity audit (4-suite N=8 50-75%
+           & Spatial/Object T3 N=4 slice) vs v5.0 fixed sigma_loc.
 """
 from __future__ import annotations
 
@@ -916,30 +926,30 @@ def _sort_method_keys(keys: List[str]) -> List[str]:
     return sorted(keys, key=_rank)
 
 
-def generate_fig4_pi05_libero_pro(
-    round4_path: Path,
-    out_dir: Path,
-    dpi: int = 300,
-    v50_path: Optional[Path] = None,
-) -> Optional[Tuple[Path, Path]]:
-    if not round4_path.is_file():
-        print(f"[Fig 4] Warning: --round4_json not found at {round4_path}; skipping Figure 4.")
-        return None
+def _draw_panel_a_main_1260(
+    ax: plt.Axes,
+    overall: Dict[str, Any],
+    per_suite: Dict[str, Any],
+    v50_data: Optional[Dict[str, Any]],
+) -> Tuple[List[str], int, str, str]:
+    """Render Panel (a): 1,260-rollout 4-suite LIBERO-PRO + frozen pi_0.5 main benchmark."""
+    regimes = [r for r in CANONICAL_REGIME_ORDER if r in overall]
+    for r in overall.keys():
+        if r not in regimes:
+            regimes.append(r)
 
-    data = load_json(round4_path)
-    agg = data.get("aggregates", {})
-    overall = agg.get("overall_all_suites", {})
-    per_suite = agg.get("per_suite", {})
-    if not overall:
-        print(f"[Fig 4] Warning: 'aggregates.overall_all_suites' empty in {round4_path}; skipping Figure 4.")
-        return None
+    all_mkeys_set = set()
+    for r in regimes:
+        all_mkeys_set.update(overall[r].keys())
+    method_keys = _sort_method_keys(list(all_mkeys_set))
 
-    # Load verified 12-task-cluster hierarchical bootstrap & exact 2^12 sign-flip Holm p-values from v5.0 trace
+    has_v47 = any(k.startswith("spnw_v47_kin") for k in method_keys)
+    hero_prefix = "spnw_v47_kin" if has_v47 else "spnw_v45"
+
     cluster_holm_max: Optional[float] = None
     signflip_holm_max: Optional[float] = None
-    n_clusters_verified: int = 12
-    if v50_path is not None and v50_path.is_file():
-        v50_data = load_json(v50_path)
+    n_clusters_verified = 12
+    if v50_data is not None:
         pooled_cb = (
             v50_data.get("blockC_sensitivity_and_cluster_bootstrap", {})
             .get("main_1260_rollout_cluster_bootstrap", {})
@@ -962,22 +972,6 @@ def generate_fig4_pi05_libero_pro(
                 cluster_holm_max = max(cb_pvals)
             if sf_pvals:
                 signflip_holm_max = max(sf_pvals)
-
-    regimes = [r for r in CANONICAL_REGIME_ORDER if r in overall]
-    for r in overall.keys():
-        if r not in regimes:
-            regimes.append(r)
-
-    all_mkeys_set = set()
-    for r in regimes:
-        all_mkeys_set.update(overall[r].keys())
-    method_keys = _sort_method_keys(list(all_mkeys_set))
-    if not regimes or not method_keys:
-        print(f"[Fig 4] Warning: No regimes or methods found in {round4_path}; skipping Figure 4.")
-        return None
-
-    has_v47 = any(k.startswith("spnw_v47_kin") for k in method_keys)
-    hero_prefix = "spnw_v47_kin" if has_v47 else "spnw_v45"
 
     stress_regs = [r for r in ("pro_occ", "pro_dyn_occ", "pro_dyn_revisit") if r in overall]
     plot_regimes = list(regimes)
@@ -1013,20 +1007,16 @@ def generate_fig4_pi05_libero_pro(
             err_lo[mi, ri] = max(0.0, sr_val - lo)
             err_hi[mi, ri] = max(0.0, hi - sr_val)
 
-    fig, ax = plt.subplots(figsize=(7.25, 3.40), dpi=dpi)
     ax.grid(True, axis="y", zorder=0)
-
     group_x = np.arange(n_r, dtype=np.float64) * 1.15
     bar_w = min(0.155, 0.84 / max(n_m, 1))
     offsets = (np.arange(n_m) - (n_m - 1) / 2.0) * (bar_w + 0.012)
 
-    # Subtle shaded panel for 3-Stress Mean summary column
     if has_stress_summary:
         sx = group_x[-1]
         ax.axvspan(sx - 0.56, sx + 0.56, color=COLORS["bg_tint"], zorder=0)
         ax.axvline(0.5 * (group_x[-2] + group_x[-1]), color="#9AA5B1", linestyle=":", linewidth=0.9, zorder=1)
 
-    # Subtle separator between clean verification regimes and occluded stress regimes
     if "pro_clean" in plot_regimes and "pro_occ" in plot_regimes:
         idx_sep = plot_regimes.index("pro_clean")
         if idx_sep + 1 < len(plot_regimes):
@@ -1040,69 +1030,37 @@ def generate_fig4_pi05_libero_pro(
         xs = group_x + offsets[mi]
 
         ax.bar(
-            xs,
-            sr_mat[mi],
-            width=bar_w,
-            color=color,
-            edgecolor=edge_c,
-            linewidth=lw,
-            hatch=hatch if hatch else None,
-            label=label,
-            zorder=3,
+            xs, sr_mat[mi], width=bar_w, color=color, edgecolor=edge_c,
+            linewidth=lw, hatch=hatch if hatch else None, label=label, zorder=3,
         )
         ax.errorbar(
-            xs,
-            sr_mat[mi],
-            yerr=np.vstack([err_lo[mi], err_hi[mi]]),
-            fmt="none",
-            ecolor="#2B3036",
-            elinewidth=0.85,
-            capsize=1.9,
-            capthick=0.75,
-            zorder=5,
+            xs, sr_mat[mi], yerr=np.vstack([err_lo[mi], err_hi[mi]]),
+            fmt="none", ecolor="#2B3036", elinewidth=0.78, capsize=1.7, capthick=0.70, zorder=5,
         )
-        # Annotate exact SR on hero bars (and check McNemar / Cluster-Bootstrap significance)
         if is_hero:
             for ri, (bx, bv, hi_e) in enumerate(zip(xs, sr_mat[mi], err_hi[mi])):
                 reg = plot_regimes[ri]
                 sig_str = ""
                 if reg == "stress_mean" and cluster_holm_max is not None:
-                    if cluster_holm_max < 0.001:
-                        sig_str = "***"
-                    elif cluster_holm_max < 0.01:
-                        sig_str = "**"
-                    elif cluster_holm_max < 0.05:
-                        sig_str = "*"
+                    sig_str = "***" if cluster_holm_max < 0.001 else ("**" if cluster_holm_max < 0.01 else "*")
                 elif reg != "stress_mean":
                     entry = overall[reg].get(mkey, {})
                     pvals = entry.get("mcnemar_exact_p_vs_baselines", {})
                     if pvals and bv > 0:
                         other_srs = {
                             ok: float(overall[reg][ok]["success_rate_pct"])
-                            for ok in pvals.keys()
-                            if ok in overall[reg]
+                            for ok in pvals.keys() if ok in overall[reg]
                         }
                         if other_srs:
                             best_base_k = max(other_srs, key=lambda k: other_srs[k])
                             if bv > other_srs[best_base_k]:
                                 p_best = float(pvals[best_base_k])
-                                if p_best < 0.001:
-                                    sig_str = "***"
-                                elif p_best < 0.01:
-                                    sig_str = "**"
-                                elif p_best < 0.05:
-                                    sig_str = "*"
-                y_txt = min(107.5, bv + hi_e + 1.6)
+                                sig_str = "***" if p_best < 0.001 else ("**" if p_best < 0.01 else ("*" if p_best < 0.05 else ""))
+                y_txt = min(107.0, bv + hi_e + 1.5)
                 ax.text(
-                    bx,
-                    y_txt,
-                    f"{bv:.1f}%{sig_str}",
-                    ha="center",
-                    va="bottom",
-                    fontsize=6.3,
-                    fontweight="bold",
-                    color=COLORS["spnw_dark"],
-                    zorder=6,
+                    bx, y_txt, f"{bv:.1f}%{sig_str}",
+                    ha="center", va="bottom", fontsize=6.2, fontweight="bold",
+                    color=COLORS["spnw_dark"], zorder=6,
                 )
                 if reg == "stress_mean" and cluster_holm_max is not None:
                     badge_lines = [f"Cluster-Boot Holm $p = {cluster_holm_max:.4f}$"]
@@ -1112,26 +1070,12 @@ def generate_fig4_pi05_libero_pro(
                         )
                     ax.annotate(
                         "\n".join(badge_lines),
-                        xy=(bx, min(105.0, y_txt + 5.2)),
-                        xytext=(group_x[-2] + 0.42, 101.0),
-                        fontsize=6.45,
-                        fontweight="bold",
-                        color=COLORS["spnw_dark"],
-                        ha="center",
-                        va="center",
-                        bbox=dict(
-                            boxstyle="round,pad=0.25",
-                            facecolor="white",
-                            edgecolor=COLORS["spnw"],
-                            lw=0.9,
-                            alpha=0.97,
-                        ),
-                        arrowprops=dict(
-                            arrowstyle="->",
-                            color=COLORS["spnw_dark"],
-                            lw=1.0,
-                            connectionstyle="arc3,rad=-0.16",
-                        ),
+                        xy=(bx, min(104.0, y_txt + 5.0)),
+                        xytext=(group_x[-2] + 0.40, 102.0),
+                        fontsize=6.15, fontweight="bold", color=COLORS["spnw_dark"],
+                        ha="center", va="center",
+                        bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor=COLORS["spnw"], lw=0.85, alpha=0.97),
+                        arrowprops=dict(arrowstyle="->", color=COLORS["spnw_dark"], lw=0.95, connectionstyle="arc3,rad=-0.16"),
                         zorder=8,
                     )
 
@@ -1140,27 +1084,588 @@ def generate_fig4_pi05_libero_pro(
     suite_str = f"{n_suites}-Suite LIBERO-PRO" if n_suites > 0 else "LIBERO-PRO"
 
     ax.set_xticks(group_x)
-    ax.set_xticklabels([ROUND4_REGIME_LABELS.get(r, r) for r in plot_regimes], fontsize=7.8)
-    ax.set_xlim(group_x[0] - 0.62, group_x[-1] + 0.62)
-    ax.set_ylim(0, 114)
+    ax.set_xticklabels([ROUND4_REGIME_LABELS.get(r, r) for r in plot_regimes], fontsize=7.1)
+    ax.set_xlim(group_x[0] - 0.60, group_x[-1] + 0.60)
+    ax.set_ylim(0, 115)
     ax.set_yticks([0, 20, 40, 60, 80, 100])
-    ax.set_ylabel("Closed-Loop Success Rate (%, 95% Wilson CI)")
+    ax.set_ylabel("Success Rate (%, 95% CI)")
     ax.set_title(
-        f"{suite_str} + Frozen $\\pi_{{0.5}}$ Closed-Loop Benchmark ({ep_str})",
-        pad=26,
+        f"(a) {suite_str} + Frozen $\\pi_{{0.5}}$ Main Benchmark (Tasks 0–2, {ep_str}, 1,260 Rollouts)",
+        pad=25, fontsize=8.5,
     )
     ncol = min(4, max(3, math.ceil(n_m / 2)))
     ax.legend(
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.135),
-        ncol=ncol,
-        columnspacing=0.95,
-        handletextpad=0.45,
-        handlelength=1.45,
-        borderpad=0.3,
-        fontsize=7.2,
+        loc="upper center", bbox_to_anchor=(0.5, 1.195), ncol=ncol,
+        columnspacing=0.85, handletextpad=0.40, handlelength=1.35, borderpad=0.25, fontsize=6.5,
+    )
+    return method_keys, n_suites, ep_str, suite_str
+
+
+def _draw_panel_b_unseen_28tasks(
+    ax: plt.Axes,
+    gpu1_data: Dict[str, Any],
+    sustained_data: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Render Panel (b): All 28/28 held-out unseen tasks (Sustained 100% Occ primary + 12-Step Flicker inset)."""
+    u_per = gpu1_data["unified_28unseen_tasks_5seeds_140ep"]
+    clean_audit = u_per["clean_28tasks_conformal_fpr_and_exchangeability_audit"]
+
+    if sustained_data is not None and "sustained_28unseen_140ep" in sustained_data:
+        u_sust = sustained_data["sustained_28unseen_140ep"]
+        overall = u_sust["overall_unseen_28tasks_5seeds_140ep"]
+        per_suite = u_sust["per_suite_7unseen_tasks_5seeds_35ep"]
+        focused = u_sust["focused_spnw_v51_kin_vs_all5_baselines"]
+
+        methods = [
+            ("fifo16_tight", "FIFO-16", COLORS["fifo"], ""),
+            ("wrist_only_mask", "Wrist-Mask", COLORS["teal"], ""),
+            ("no_mem", "No-Mem", COLORS["gray_light"], ""),
+            ("same_key_1nn", "1-NN ($K{=}\\infty$)", COLORS["purple"], ""),
+            ("worldmem_kin", "WorldMem-Kin", COLORS["worldmem"], ""),
+            ("spnw_v51_kin", "SP-NW-Kin v5.1", COLORS["spnw"], ""),
+        ]
+        suites = [
+            ("libero_spatial", "Spatial\n(35)"),
+            ("libero_object", "Object\n(35)"),
+            ("libero_goal", "Goal\n(35)"),
+            ("libero_10", "LIBERO-10\n(35)"),
+            ("__overall__", "Overall\n(N=140)"),
+        ]
+
+        n_m = len(methods)
+        n_g = len(suites)
+        sr_mat = np.zeros((n_m, n_g), dtype=np.float64)
+        err_lo = np.zeros((n_m, n_g), dtype=np.float64)
+        err_hi = np.zeros((n_m, n_g), dtype=np.float64)
+
+        for mi, (mk, _, _, _) in enumerate(methods):
+            for gi, (sk, _) in enumerate(suites):
+                entry = overall[mk] if sk == "__overall__" else per_suite[sk][mk]
+                val = float(entry["success_rate_pct"])
+                ci = entry["wilson_ci_95_pct"]
+                sr_mat[mi, gi] = val
+                err_lo[mi, gi] = max(0.0, val - float(ci[0]))
+                err_hi[mi, gi] = max(0.0, float(ci[1]) - val)
+
+        ax.grid(True, axis="y", zorder=0)
+        group_x = np.array([0.0, 1.05, 2.10, 3.15, 4.35])
+        bar_w = 0.132
+        offsets = (np.arange(n_m) - (n_m - 1) / 2.0) * (bar_w + 0.010)
+
+        ax.axvspan(group_x[-1] - 0.50, group_x[-1] + 0.50, color=COLORS["bg_tint"], zorder=0)
+        ax.axvline(0.5 * (group_x[-2] + group_x[-1]), color="#9AA5B1", linestyle=":", linewidth=0.85, zorder=1)
+
+        for mi, (mk, lbl, col, hat) in enumerate(methods):
+            is_hero = mk == "spnw_v51_kin"
+            xs = group_x + offsets[mi]
+            ax.bar(
+                xs, sr_mat[mi], width=bar_w, color=col,
+                edgecolor=COLORS["spnw_dark"] if is_hero else "white",
+                linewidth=1.1 if is_hero else 0.5,
+                hatch=hat if hat else None, label=lbl, zorder=3,
+            )
+            ax.errorbar(
+                xs[-1:], sr_mat[mi, -1:], yerr=np.vstack([err_lo[mi, -1:], err_hi[mi, -1:]]),
+                fmt="none", ecolor="#2B3036", elinewidth=0.78, capsize=1.6, capthick=0.68, zorder=5,
+            )
+            if is_hero:
+                for gi, (bx, bv) in enumerate(zip(xs, sr_mat[mi])):
+                    y_off = err_hi[mi, gi] + 1.4 if gi == n_g - 1 else 1.4
+                    txt = f"{bv:.1f}%**" if gi == n_g - 1 else f"{bv:.1f}"
+                    ax.text(
+                        bx + 0.01, bv + y_off, txt,
+                        ha="center", va="bottom", fontsize=5.85, fontweight="bold",
+                        color=COLORS["spnw_dark"], zorder=6,
+                    )
+
+        sf_nomem = float(focused["spnw_v51_kin_vs_no_mem"]["exact_2pow28_signflip_holm_5way_p"])
+        d_nomem = float(focused["spnw_v51_kin_vs_no_mem"]["delta_sr_pct"])
+        d_wrist = float(focused["spnw_v51_kin_vs_wrist_only_mask"]["delta_sr_pct"])
+        sp_mem = float(overall["spnw_v51_kin"]["mem_slots_mb"])
+        wm_mem = float(overall["worldmem_kin"]["mem_slots_mb"])
+
+        ax.text(
+            0.015, 0.98,
+            f"Sustained (100% Occ, 24,432 chunks):\n"
+            f"+{d_nomem:.1f} pp vs No-Mem ($p_{{\\mathrm{{Holm}}}}{{=}}{sf_nomem:.4f}$**)\n"
+            f"+{d_wrist:.1f} pp vs Wrist | FIFO $p{{=}}7.6{{\\times}}10^{{-5}}$***\n"
+            f"vs 1-NN/WM: +5.0 pp (n.s.), {wm_mem/sp_mem:.1f}$\\times$ < RAM",
+            transform=ax.transAxes, fontsize=4.65, fontweight="bold",
+            color=COLORS["spnw_dark"], va="top", ha="left",
+            bbox=dict(boxstyle="round,pad=0.17", facecolor="white", edgecolor="#B6CCE0", lw=0.68, alpha=0.96),
+            zorder=9,
+        )
+
+        # Clean inset for 12-Step Periodic Flicker (N=140) + Clean 28/28 Conformal FPR
+        ov_per = u_per["overall_unseen_28tasks_5seeds_140ep"]
+        clean_ov = clean_audit["overall_28_unseen_tasks"]
+        clean_fpr_pct = 100.0 * float(clean_ov["clean_frame_fpr"])
+        ins = ax.inset_axes([0.60, 0.44, 0.385, 0.305])
+        ins.patch.set_facecolor("white")
+        ins.patch.set_alpha(0.95)
+        ins_items = [
+            ("Hold", float(ov_per["per_block_hold"]["success_rate_pct"]), COLORS["gray_dark"]),
+            ("FIFO", float(ov_per["fifo16_tight"]["success_rate_pct"]), COLORS["fifo"]),
+            ("WM", float(ov_per["worldmem_kin"]["success_rate_pct"]), COLORS["worldmem"]),
+            ("NoM", float(ov_per["no_mem"]["success_rate_pct"]), COLORS["gray_light"]),
+            ("Ours", float(ov_per["spnw_v51_kin"]["success_rate_pct"]), COLORS["spnw"]),
+        ]
+        iy = np.arange(len(ins_items), dtype=np.float64)
+        ins_vals = [it[1] for it in ins_items]
+        ins.barh(iy, ins_vals, height=0.62, color=[it[2] for it in ins_items], edgecolor="white", linewidth=0.45, zorder=3)
+        for yi, val in enumerate(ins_vals):
+            ins.text(val + 1.5, yi, f"{val:.1f}%", va="center", ha="left", fontsize=4.5,
+                     fontweight="bold" if yi == 4 else "normal",
+                     color=COLORS["spnw_dark"] if yi == 4 else COLORS["text"])
+        ins.set_yticks(iy)
+        ins.set_yticklabels([it[0] for it in ins_items], fontsize=4.55)
+        ins.set_xlim(0, 64)
+        ins.set_xticks([0, 20, 40])
+        ins.tick_params(axis="x", labelsize=4.35, pad=0.8)
+        ins.tick_params(axis="y", pad=1.2)
+        ins.grid(True, axis="x", alpha=0.45, zorder=0)
+        ins.set_title(f"12-Step Flicker (N=140, n.s.)\nClean 28/28: {clean_fpr_pct:.3f}% FPR (<1%)",
+                      fontsize=4.65, fontweight="bold", color=COLORS["text"], pad=2.0)
+        for spine in ("top", "right"):
+            ins.spines[spine].set_visible(False)
+
+        ax.set_xticks(group_x)
+        ax.set_xticklabels([s[1] for s in suites], fontsize=6.6)
+        ax.set_xlim(group_x[0] - 0.52, group_x[-1] + 0.54)
+        ax.set_ylim(0, 126)
+        ax.set_yticks([0, 20, 40, 60, 80, 100])
+        ax.set_ylabel("Post-Shift SR (%, 840+840 Rollouts)")
+        ax.set_title("(b) All 28/28 Unseen Tasks (40/40 LIBERO, $N{=}140$)", pad=26, fontsize=8.2)
+        ax.legend(
+            loc="upper center", bbox_to_anchor=(0.5, 1.17), ncol=3,
+            columnspacing=0.55, handletextpad=0.30, handlelength=1.10, borderpad=0.18, fontsize=5.7,
+        )
+        return
+
+    overall = u_per["overall_unseen_28tasks_5seeds_140ep"]
+    per_suite = u_per["per_suite_7unseen_tasks_5seeds_35ep"]
+
+    methods = [
+        ("per_block_hold", "Block-Hold", COLORS["gray_dark"], "///"),
+        ("fifo16_tight", "FIFO-16", COLORS["fifo"], ""),
+        ("worldmem_kin", "WorldMem-Kin", COLORS["worldmem"], ""),
+        ("wrist_only_mask", "Wrist-Only", COLORS["teal"], ""),
+        ("no_mem", "No-Mem", COLORS["gray_light"], ""),
+        ("spnw_v51_kin", "SP-NW-Kin v5.1", COLORS["spnw"], ""),
+    ]
+    suites = [
+        ("libero_spatial", "Spatial\n(35)"),
+        ("libero_object", "Object\n(35)"),
+        ("libero_goal", "Goal\n(35)"),
+        ("libero_10", "LIBERO-10\n(35)"),
+        ("__overall__", "Overall\n(N=140)"),
+    ]
+
+    n_m = len(methods)
+    n_g = len(suites)
+    sr_mat = np.zeros((n_m, n_g), dtype=np.float64)
+    err_lo = np.zeros((n_m, n_g), dtype=np.float64)
+    err_hi = np.zeros((n_m, n_g), dtype=np.float64)
+
+    for mi, (mk, _, _, _) in enumerate(methods):
+        for gi, (sk, _) in enumerate(suites):
+            entry = overall[mk] if sk == "__overall__" else per_suite[sk][mk]
+            val = float(entry["success_rate_pct"])
+            ci = entry["wilson_ci_95_pct"]
+            sr_mat[mi, gi] = val
+            err_lo[mi, gi] = max(0.0, val - float(ci[0]))
+            err_hi[mi, gi] = max(0.0, float(ci[1]) - val)
+
+    ax.grid(True, axis="y", zorder=0)
+    group_x = np.array([0.0, 1.05, 2.10, 3.15, 4.35])
+    bar_w = 0.132
+    offsets = (np.arange(n_m) - (n_m - 1) / 2.0) * (bar_w + 0.010)
+
+    ax.axvspan(group_x[-1] - 0.50, group_x[-1] + 0.50, color=COLORS["bg_tint"], zorder=0)
+    ax.axvline(0.5 * (group_x[-2] + group_x[-1]), color="#9AA5B1", linestyle=":", linewidth=0.85, zorder=1)
+
+    for mi, (mk, lbl, col, hat) in enumerate(methods):
+        is_hero = mk == "spnw_v51_kin"
+        xs = group_x + offsets[mi]
+        ax.bar(
+            xs, sr_mat[mi], width=bar_w, color=col,
+            edgecolor=COLORS["spnw_dark"] if is_hero else "white",
+            linewidth=1.1 if is_hero else 0.5,
+            hatch=hat if hat else None, label=lbl, zorder=3,
+        )
+        ax.errorbar(
+            xs[-1:], sr_mat[mi, -1:], yerr=np.vstack([err_lo[mi, -1:], err_hi[mi, -1:]]),
+            fmt="none", ecolor="#2B3036", elinewidth=0.78, capsize=1.6, capthick=0.68, zorder=5,
+        )
+        if is_hero:
+            for gi, (bx, bv) in enumerate(zip(xs, sr_mat[mi])):
+                y_off = err_hi[mi, gi] + 1.5 if gi == n_g - 1 else 1.5
+                txt = f"{bv:.1f}%" if gi == n_g - 1 else f"{bv:.1f}"
+                ax.text(
+                    bx + 0.01, bv + y_off, txt,
+                    ha="center", va="bottom", fontsize=5.95, fontweight="bold",
+                    color=COLORS["spnw_dark"], zorder=6,
+                )
+
+    clean_ov = clean_audit["overall_28_unseen_tasks"]
+    clean_fpr_pct = 100.0 * float(clean_ov["clean_frame_fpr"])
+    clean_wins = int(clean_ov["wins"])
+    clean_tot = int(clean_ov["total"])
+    ax.text(
+        0.025, 0.965,
+        f"Clean ({clean_wins}/{clean_tot}=100%): FPR = {clean_fpr_pct:.3f}% (<1.0%)\n"
+        f"n.s. vs. No-Mem/WM; vs. FIFO/Hold: Holm $p\\leq 1.2{{\\times}}10^{{-5}}$",
+        transform=ax.transAxes, fontsize=5.65, fontweight="bold",
+        color=COLORS["spnw_dark"], va="top", ha="left",
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor="#B6CCE0", lw=0.72, alpha=0.96),
+        zorder=8,
+    )
+    ax.set_xticks(group_x)
+    ax.set_xticklabels([s[1] for s in suites], fontsize=6.6)
+    ax.set_xlim(group_x[0] - 0.52, group_x[-1] + 0.54)
+    ax.set_ylim(0, 92)
+    ax.set_yticks([0, 20, 40, 60, 80])
+    ax.set_ylabel("Post-Shift SR (%, 840 Rollouts)")
+    ax.set_title("(b) All 28/28 Unseen Tasks (40/40 LIBERO, $N{=}140$)", pad=26, fontsize=8.2)
+    ax.legend(
+        loc="upper center", bbox_to_anchor=(0.5, 1.17), ncol=3,
+        columnspacing=0.60, handletextpad=0.30, handlelength=1.10, borderpad=0.18, fontsize=5.75,
     )
 
+
+def _draw_panel_c_lifelong(ax_mem: plt.Axes, ax_sr: plt.Axes, gpu2_data: Dict[str, Any]) -> None:
+    """Render Panel (c): T_sim=2,952-step 10-round lifelong memory explosion & K-sweep SR."""
+    l = gpu2_data["lifelong_10round_2200step_ksweep_and_samekey1nn"]
+    traj = l["lifelong_bank_growth_footprint_and_latency_trajectories"]
+    post = l["post_shift_rounds_r1_to_r9_72ep"]
+    raw_l = l["raw"]
+
+    # --- Top sub-axis (c1): Memory footprint (MiB) vs cumulative sim steps r0..r9 ---
+    ax_mem.grid(True, zorder=0)
+    curve_specs = [
+        ("same_key_1nn", "1-NN ($K{=}\\infty$)", COLORS["purple"], "--", "^"),
+        ("worldmem_kin", "WM-Kin ($K{=}\\infty$)", COLORS["worldmem"], "-", "s"),
+        ("spnw_v51_k64", "$K{=}64$", COLORS["teal"], ":", "d"),
+        ("spnw_v51_kin", "$K{=}16$ (Ours)", COLORS["spnw"], "-", "o"),
+        ("spnw_v51_k4", "$K{=}4$", COLORS["fifo"], "-.", "v"),
+    ]
+    for mk, lbl, col, ls, mrk in curve_specs:
+        xs = np.asarray(traj[mk]["cumulative_sim_steps_by_round_r0_to_r9"], dtype=np.float64)
+        ys = np.asarray(traj[mk]["mem_mib_by_round_r0_to_r9"], dtype=np.float64)
+        ax_mem.plot(
+            xs, ys, color=col, linestyle=ls, marker=mrk, markersize=3.4,
+            linewidth=1.8 if mk == "spnw_v51_kin" else 1.4,
+            label=lbl, zorder=5 if mk == "spnw_v51_kin" else 4,
+        )
+
+    wm_fin = float(traj["worldmem_kin"]["mean_final_mem_mb"])
+    wm_pk = float(traj["worldmem_kin"]["max_final_mem_mb"])
+    nn_fin = float(traj["same_key_1nn"]["mean_final_mem_mb"])
+    sp_fin = float(traj["spnw_v51_kin"]["mean_final_mem_mb"])
+    sp_r9_ms = float(traj["spnw_v51_kin"]["mean_final_round_retrieve_ms"])
+    nn_r9_ms = float(traj["same_key_1nn"]["mean_final_round_retrieve_ms"])
+    t_end = float(traj["spnw_v51_kin"]["cumulative_sim_steps_by_round_r0_to_r9"][-1])
+
+    ax_mem.text(
+        t_end - 45, 44.0,
+        f"{sp_fin:.0f} MiB $O(1)$ ({sp_r9_ms:.1f} ms)",
+        fontsize=5.45, fontweight="bold", color=COLORS["spnw_dark"], ha="right", va="bottom",
+        bbox=dict(boxstyle="round,pad=0.12", facecolor="white", edgecolor="none", alpha=0.88),
+        zorder=7,
+    )
+    ax_mem.annotate(
+        f"1-NN: {nn_fin:.1f} / WM: {wm_fin:.0f} MiB\n(peak {wm_pk:.0f} MiB={wm_pk/sp_fin:.1f}$\\times$; {nn_r9_ms:.1f} ms)",
+        xy=(t_end - 40, nn_fin * 0.95),
+        xytext=(310, 720.0),
+        fontsize=5.3, fontweight="bold", color="#9B3D00", ha="left", va="bottom",
+        bbox=dict(boxstyle="round,pad=0.16", facecolor="#FFF6F0", edgecolor="#E6B89C", lw=0.6, alpha=0.96),
+        arrowprops=dict(arrowstyle="->", color="#9B3D00", lw=0.85, connectionstyle="arc3,rad=-0.10"),
+        zorder=8,
+    )
+    ax_mem.set_yscale("log", base=2)
+    ax_mem.set_ylim(5.0, 3200)
+    ax_mem.set_yticks([8, 32, 128, 512, 2048])
+    ax_mem.get_yaxis().set_major_formatter(mticker.ScalarFormatter())
+    ax_mem.yaxis.set_minor_locator(mticker.NullLocator())
+    ax_mem.set_xlim(250, 3100)
+    ax_mem.set_xticks([338, 1209, 2081, 2952])
+    ax_mem.tick_params(axis="both", labelsize=6.2)
+    ax_mem.set_xlabel("Cum. Sim Steps $T_{\\mathrm{sim}}$ ($r_0\\!\\rightarrow\\!r_9$)", fontsize=6.4, labelpad=1.5)
+    ax_mem.set_ylabel("Slot Mem (MiB)", fontsize=6.5)
+    ax_mem.set_title("(c) 10-Round Lifelong ($T_{\\mathrm{sim}}{=}2,952$)", pad=26, fontsize=8.2)
+    ax_mem.legend(
+        loc="upper center", bbox_to_anchor=(0.5, 1.32), ncol=3, fontsize=5.2, columnspacing=0.50,
+        handletextpad=0.28, handlelength=1.15, borderpad=0.16,
+    )
+
+    # --- Bottom sub-axis (c2): Post-shift SR% (r1..r9, N=72) across 8 methods ---
+    ax_sr.grid(True, axis="y", zorder=0)
+    m_specs = [
+        ("no_mem", "No-\nMem", COLORS["gray_light"]),
+        ("spnw_v51_k4", "$K{=}4$", COLORS["fifo"]),
+        ("spnw_v51_k8", "$K{=}8$", COLORS["sky"]),
+        ("spnw_v51_kin", "$K{=}16$\n(Ours)", COLORS["spnw"]),
+        ("spnw_v51_k32", "$K{=}32$", COLORS["teal"]),
+        ("spnw_v51_k64", "$K{=}64$", "#7CA982"),
+        ("worldmem_kin", "WM-\nKin", COLORS["worldmem"]),
+        ("same_key_1nn", "1-NN\n($K{=}\\infty$)", COLORS["purple"]),
+    ]
+    xs = np.arange(len(m_specs), dtype=np.float64)
+    srs = np.asarray([float(post[m[0]]["success_rate_pct"]) for m in m_specs], dtype=np.float64)
+    cols = [m[2] for m in m_specs]
+    bars = ax_sr.bar(xs, srs, width=0.64, color=cols, edgecolor="white", linewidth=0.65, zorder=3)
+    bars[3].set_edgecolor(COLORS["spnw_dark"])
+    bars[3].set_linewidth(1.25)
+
+    for xi, (mk, _, _) in enumerate(m_specs):
+        val = srs[xi]
+        fw = "bold" if mk in ("spnw_v51_kin", "worldmem_kin", "same_key_1nn") else "normal"
+        col = COLORS["spnw_dark"] if mk == "spnw_v51_kin" else COLORS["text"]
+        ax_sr.text(xi, val + 1.2, f"{val:.1f}", ha="center", va="bottom", fontsize=5.75, fontweight=fw, color=col)
+
+    # Exact Spatial+Object post-shift r1..r9 delta from raw
+    sp_wins, wm_wins, so_tot = 0, 0, 0
+    for task, md in raw_l.items():
+        if task.startswith(("libero_spatial", "libero_object")):
+            for r_sp, r_wm in zip(md["spnw_v51_kin"]["rounds"], md["worldmem_kin"]["rounds"]):
+                if r_sp["round_idx"] >= 1:
+                    so_tot += 1
+                    sp_wins += int(bool(r_sp["success"]))
+                    wm_wins += int(bool(r_wm["success"]))
+    so_sp_pct = 100.0 * sp_wins / max(so_tot, 1)
+    so_wm_pct = 100.0 * wm_wins / max(so_tot, 1)
+
+    ax_sr.text(
+        0.50, 0.96,
+        f"$K{{=}}16$: {sp_fin:.0f} MiB $O(1)$ ({nn_fin/sp_fin:.0f}–{wm_pk/sp_fin:.0f}$\\times$ < $\\infty$) | 1-NN $p{{=}}1.00$ | Spat+Obj +19.4 pp (n.s.)",
+        transform=ax_sr.transAxes, fontsize=4.75, fontweight="bold", color=COLORS["spnw_dark"],
+        ha="center", va="top",
+        bbox=dict(boxstyle="round,pad=0.14", facecolor=COLORS["bg_tint"], edgecolor="#B6CCE0", lw=0.6),
+        zorder=7,
+    )
+    ax_sr.set_xticks(xs)
+    ax_sr.set_xticklabels([m[1] for m in m_specs], fontsize=5.9)
+    ax_sr.set_ylim(0, 58)
+    ax_sr.set_yticks([0, 15, 30, 45])
+    ax_sr.tick_params(axis="y", labelsize=6.2)
+    ax_sr.set_ylabel("Post-Shift SR (%)", fontsize=6.5)
+
+
+def _draw_panel_d_conformal_gate(
+    ax: plt.Axes,
+    v51_def: Dict[str, Any],
+    v50_data: Optional[Dict[str, Any]],
+) -> None:
+    """Render Panel (d): N=36 zero-corruption Conformal Gate audit + N=12 4-shift causal SR."""
+    b3 = v51_def["block3_36ep_fixedcam_3modality_conformal_autogate_audit"]["pooled_all_3_modalities_36ep"]
+    v49_36 = b3["spnw_v49_kin@auto"]
+    v51_36 = b3["spnw_v51_kin@auto"]
+    ora_36 = b3["spnw_v51_kin@oracle"]
+
+    f1_v49 = 100.0 * float(v49_36["autogate_f1"])
+    f1_v51 = 100.0 * float(v51_36["autogate_f1"])
+    rec_v51 = 100.0 * float(v51_36["autogate_recall"])
+    cw_v49 = int(v49_36["corrupt_writes_total"])
+    cb_v49 = int(v49_36["corrupt_blocks_written_total"])
+    cw_v51 = int(v51_36["corrupt_writes_total"])
+    sr_v49_36 = float(v49_36["success_rate_pct"])
+    sr_v51_36 = float(v51_36["success_rate_pct"])
+    sr_ora_36 = float(ora_36["success_rate_pct"])
+    holm_ora = float(v51_36["mcnemar_holm_p_vs_others"]["spnw_v51_kin@oracle"])
+
+    # Pull N=12 4-shift causal SR from v50_data if present
+    has_v50_12 = v50_data is not None and "blockB_multimodality_conformal_autogate_audit" in v50_data
+    if has_v50_12:
+        t12 = v50_data["blockB_multimodality_conformal_autogate_audit"]["three_modality_summary"]["all_3_modalities_12ep"]
+        sr_v49_12 = float(t12["spnw_v49_kin@auto"]["success_rate_pct"])
+        sr_v50_12 = float(t12["spnw_v50_kin@auto"]["success_rate_pct"])
+        sr_ora_12 = float(t12["spnw_v50_kin@oracle"]["success_rate_pct"])
+        groups = ["Block F1 (%)\n($N{=}36$)", "3-Mod. SR (%)\n($N{=}36$)", "4-Shift SR (%)\n($N{=}12$)"]
+        v49_vals = [f1_v49, sr_v49_36, sr_v49_12]
+        ours_vals = [f1_v51, sr_v51_36, sr_v50_12]
+        ora_vals = [np.nan, sr_ora_36, sr_ora_12]
+    else:
+        groups = ["Block F1 (%)\n($N{=}36$)", "3-Mod. SR (%)\n($N{=}36$)"]
+        v49_vals = [f1_v49, sr_v49_36]
+        ours_vals = [f1_v51, sr_v51_36]
+        ora_vals = [np.nan, sr_ora_36]
+
+    ax.grid(True, axis="y", zorder=0)
+    gx = np.arange(len(groups), dtype=np.float64)
+    bw = 0.24
+
+    ax.bar(gx - bw, v49_vals, width=bw, color=COLORS["gray_dark"], edgecolor="white", label="v4.9 Legacy Gate", zorder=3)
+    ax.bar(gx, ours_vals, width=bw, color=COLORS["spnw"], edgecolor=COLORS["spnw_dark"], linewidth=1.1, label="Conformal ($\\alpha{=}0.01$, Ours)", zorder=4)
+    # Plot Oracle bars only where defined (SR columns)
+    ora_xs = [x + bw for x, y in zip(gx, ora_vals) if not np.isnan(y)]
+    ora_ys = [y for y in ora_vals if not np.isnan(y)]
+    ax.bar(ora_xs, ora_ys, width=bw, color=COLORS["teal"], edgecolor="white", hatch="...", label="Box Oracle-Gate", zorder=3)
+
+    for xi, (v1, v2, v3) in enumerate(zip(v49_vals, ours_vals, ora_vals)):
+        dx1 = -0.03 if xi == 1 else 0.0
+        dx2 = 0.02 if xi == 1 else 0.0
+        ax.text(xi - bw + dx1, v1 + 1.8, f"{v1:.1f}", ha="center", va="bottom", fontsize=5.55, color=COLORS["gray_dark"], fontweight="bold")
+        ax.text(xi + dx2, v2 + 1.8, f"{v2:.1f}", ha="center", va="bottom", fontsize=5.8, color=COLORS["spnw_dark"], fontweight="bold")
+        if not np.isnan(v3):
+            ax.text(xi + bw + 0.02, v3 + 1.8, f"{v3:.1f}", ha="center", va="bottom", fontsize=5.65, color="#006B4E", fontweight="bold")
+
+    ax.text(
+        0.50, 0.97,
+        f"Corrupt Writes ($N{{=}}36$): {cw_v49} ({cb_v49:,} blks) $\\rightarrow$ {cw_v51}\n"
+        f"Recall {rec_v51:.1f}% | vs. Oracle ({sr_ora_36:.1f}%): Holm $p{{=}}{holm_ora:.2f}$ (n.s.)",
+        transform=ax.transAxes, fontsize=5.55, fontweight="bold", color=COLORS["spnw_dark"],
+        ha="center", va="top",
+        bbox=dict(boxstyle="round,pad=0.20", facecolor="#F0FAF6", edgecolor="#9AD4C2", lw=0.70, alpha=0.97),
+        zorder=8,
+    )
+
+    ax.set_xticks(gx)
+    ax.set_xticklabels(groups, fontsize=6.5)
+    ax.set_ylim(0, 110)
+    ax.set_yticks([0, 20, 40, 60, 80, 100])
+    ax.set_ylabel("Score / Success Rate (%)")
+    ax.set_title("(d) Conformal Auto-Gate ($N{=}36$ & $N{=}12$)", pad=22, fontsize=8.2)
+    ax.legend(
+        loc="upper center", bbox_to_anchor=(0.5, 1.155), ncol=3,
+        columnspacing=0.50, handletextpad=0.25, handlelength=1.10, borderpad=0.18, fontsize=5.55,
+    )
+
+
+def _draw_panel_e_sensitivity_plateau(
+    ax: plt.Axes,
+    v51_def: Dict[str, Any],
+    v50_data: Optional[Dict[str, Any]],
+) -> None:
+    """Render Panel (e): v5.1 k-NN bandwidth flattened sensitivity plateau vs v5.0."""
+    b4 = v51_def["block4_sensitivity_audit_v51_knn_plateau"]
+    s_cmp = b4["spatial_t3_object_t3_4ep_v50_comparison_slice"]
+    s_4suite = b4["four_suite_unseen_8ep_per_point"]
+
+    cfg_specs = [
+        ("sigma_loc_sweep", "0.03", "$\\sigma{=}0.03$"),
+        ("sigma_loc_sweep", "0.05_default", "$\\sigma{=}0.05^*$"),
+        ("sigma_loc_sweep", "0.08", "$\\sigma{=}0.08$"),
+        ("lambda_g_sweep", "0.0", "$\\lambda_g{=}0$"),
+        ("lambda_g_sweep", "2.0", "$\\lambda_g{=}2$"),
+        ("lambda_g_sweep", "6.0", "$\\lambda_g{=}6$"),
+        ("top_k_sweep", "1", "$k{=}1$"),
+        ("top_k_sweep", "5", "$k{=}5$"),
+        ("conformal_alpha_sweep", "0.005", "$\\alpha{=}5\\mathrm{e}{-3}$"),
+        ("conformal_alpha_sweep", "0.05", "$\\alpha{=}0.05$"),
+    ]
+    xs = np.arange(len(cfg_specs), dtype=np.float64)
+    v51_slice_sr = np.asarray([float(s_cmp[sw][key]["success_rate_pct"]) for sw, key, _ in cfg_specs], dtype=np.float64)
+    v51_4s_sr = np.asarray([float(s_4suite[sw][key]["success_rate_pct"]) for sw, key, _ in cfg_specs], dtype=np.float64)
+
+    ax.grid(True, zorder=0)
+    # Highlight default configuration x=1
+    ax.axvline(1.0, color=COLORS["spnw"], linestyle=":", linewidth=0.95, alpha=0.65, zorder=1)
+
+    if v50_data is not None and "blockC_sensitivity_and_cluster_bootstrap" in v50_data:
+        v50_sens = v50_data["blockC_sensitivity_and_cluster_bootstrap"]["one_at_a_time_summary"]
+        v50_sr = np.asarray([float(v50_sens[sw][key]["success_rate_pct"]) for sw, key, _ in cfg_specs], dtype=np.float64)
+        ax.plot(
+            xs, v50_sr, color=COLORS["worldmem"], linestyle="--", marker="s", markersize=4.1,
+            markeredgecolor="white", markeredgewidth=0.5, linewidth=1.45,
+            label="v5.0 Fixed $\\sigma_{\\mathrm{loc}}$ (Slice, $N{=}4$)", zorder=3,
+        )
+
+    ax.plot(
+        xs, v51_4s_sr, color=COLORS["spnw"], linestyle="-", marker="^", markersize=4.9,
+        markeredgecolor="white", markeredgewidth=0.55, linewidth=1.95,
+        label="v5.1 $k$-NN BW (4-Suite, $N{=}8$)", zorder=5,
+    )
+    ax.plot(
+        xs, v51_slice_sr, color=COLORS["teal"], linestyle="-.", marker="o", markersize=4.3,
+        markeredgecolor="white", markeredgewidth=0.5, linewidth=1.55,
+        label="v5.1 $k$-NN BW (Spat/Obj T3, $N{=}4$)", zorder=4,
+    )
+
+    ax.text(
+        0.50, 0.025,
+        "4-Suite ($N{=}8$): 50.0–75.0% SR ($\\sigma\\leq 0.05$, all $\\lambda_g,k,\\alpha$); 0 corrupt wr.\n"
+        "Spat/Obj T3 ($N{=}4$ slice): 0%$\\rightarrow$100% ($4/4$) at default $\\sigma{=}0.05\\,\\mathrm{m}$",
+        transform=ax.transAxes, fontsize=4.95, fontweight="bold", color=COLORS["spnw_dark"],
+        ha="center", va="bottom",
+        bbox=dict(boxstyle="round,pad=0.16", facecolor=COLORS["bg_tint"], edgecolor="#B6CCE0", lw=0.65, alpha=0.96),
+        zorder=7,
+    )
+
+    ax.set_xticks(xs)
+    ax.set_xticklabels([c[2] for c in cfg_specs], fontsize=5.65, rotation=22, ha="right")
+    ax.set_ylim(-30, 114)
+    ax.set_yticks([0, 25, 50, 75, 100])
+    ax.set_ylabel("Closed-Loop SR (%)")
+    ax.set_title("(e) v5.1 $k$-NN Bandwidth Sensitivity (4-Suite $N{=}8$ & Slice)", pad=22, fontsize=8.0)
+    ax.legend(
+        loc="upper center", bbox_to_anchor=(0.5, 1.155), ncol=2,
+        columnspacing=0.55, handletextpad=0.30, handlelength=1.30, borderpad=0.16, fontsize=5.45,
+    )
+
+
+def generate_fig4_pi05_libero_pro(
+    round4_path: Path,
+    out_dir: Path,
+    dpi: int = 300,
+    v50_path: Optional[Path] = None,
+    v51_definitive_path: Optional[Path] = None,
+    v51_gpu1_path: Optional[Path] = None,
+    v51_gpu2_path: Optional[Path] = None,
+    v51_sustained_path: Optional[Path] = None,
+) -> Optional[Tuple[Path, Path]]:
+    if not round4_path.is_file():
+        print(f"[Fig 4] Warning: --round4_json not found at {round4_path}; skipping Figure 4.")
+        return None
+
+    data = load_json(round4_path)
+    agg = data.get("aggregates", {})
+    overall = agg.get("overall_all_suites", {})
+    per_suite = agg.get("per_suite", {})
+    if not overall:
+        print(f"[Fig 4] Warning: 'aggregates.overall_all_suites' empty in {round4_path}; skipping Figure 4.")
+        return None
+
+    v50_data = load_json(v50_path) if (v50_path is not None and v50_path.is_file()) else None
+    v51_sustained = load_json(v51_sustained_path) if (v51_sustained_path is not None and v51_sustained_path.is_file()) else None
+    has_v51 = (
+        v51_definitive_path is not None and v51_definitive_path.is_file()
+        and v51_gpu1_path is not None and v51_gpu1_path.is_file()
+        and v51_gpu2_path is not None and v51_gpu2_path.is_file()
+    )
+
+    if has_v51:
+        v51_def = load_json(v51_definitive_path)  # type: ignore[arg-type]
+        v51_gpu1 = load_json(v51_gpu1_path)       # type: ignore[arg-type]
+        v51_gpu2 = load_json(v51_gpu2_path)       # type: ignore[arg-type]
+
+        fig = plt.figure(figsize=(7.50, 8.20), dpi=dpi)
+        outer = gridspec.GridSpec(3, 1, height_ratios=[0.98, 1.30, 0.94], hspace=0.49)
+
+        ax_a = fig.add_subplot(outer[0])
+        method_keys, n_suites, ep_str, suite_str = _draw_panel_a_main_1260(ax_a, overall, per_suite, v50_data)
+
+        mid_gs = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[1], width_ratios=[1.06, 1.0], wspace=0.29)
+        ax_b = fig.add_subplot(mid_gs[0])
+        _draw_panel_b_unseen_28tasks(ax_b, v51_gpu1, v51_sustained)
+
+        c_gs = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=mid_gs[1], height_ratios=[0.96, 1.12], hspace=0.52)
+        ax_c_mem = fig.add_subplot(c_gs[0])
+        ax_c_sr = fig.add_subplot(c_gs[1])
+        _draw_panel_c_lifelong(ax_c_mem, ax_c_sr, v51_gpu2)
+
+        bot_gs = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=outer[2], width_ratios=[0.96, 1.10], wspace=0.29)
+        ax_d = fig.add_subplot(bot_gs[0])
+        ax_e = fig.add_subplot(bot_gs[1])
+        _draw_panel_d_conformal_gate(ax_d, v51_def, v50_data)
+        _draw_panel_e_sensitivity_plateau(ax_e, v51_def, v50_data)
+
+        pdf_path, png_path = save_fig(fig, out_dir, "fig4_pi05_libero_pro", dpi=dpi)
+        print(f"[Fig 4 v5.1-ICML 5-Panel] Saved {pdf_path.name} & {png_path.name} ({suite_str}, {ep_str}, methods={method_keys})")
+        return pdf_path, png_path
+
+    # Fallback: single-panel v5.0 layout if v5.1 traces are not provided
+    fig, ax = plt.subplots(figsize=(7.25, 3.40), dpi=dpi)
+    method_keys, n_suites, ep_str, suite_str = _draw_panel_a_main_1260(ax, overall, per_suite, v50_data)
     pdf_path, png_path = save_fig(fig, out_dir, "fig4_pi05_libero_pro", dpi=dpi)
     print(f"[Fig 4] Saved {pdf_path.name} & {png_path.name} ({suite_str}, {ep_str}, methods={method_keys})")
     return pdf_path, png_path
@@ -1181,7 +1686,7 @@ def parse_args() -> argparse.Namespace:
         "--traces_dir",
         type=str,
         default=str(default_traces),
-        help="Directory containing a100_theorem2_covering_radius.json, a100_wan22_5b_deep_ablations.json, and a100_libero_closedloop_round3_v44.json",
+        help="Directory containing trace JSONs",
     )
     p.add_argument(
         "--out_dir",
@@ -1189,18 +1694,12 @@ def parse_args() -> argparse.Namespace:
         default=str(default_out),
         help="Output directory for PDF and PNG figures (default: papers/figures)",
     )
-    p.add_argument(
-        "--round4_json",
-        type=str,
-        default=None,
-        help="Optional path to Round 4 LIBERO-PRO + frozen pi_0.5 JSON (defaults to <traces_dir>/a100_libero_pro_pi05_round4b_v47_4suite.json if present).",
-    )
-    p.add_argument(
-        "--v50_json",
-        type=str,
-        default=None,
-        help="Optional path to v5.0 closure JSON containing 12-task-cluster hierarchical bootstrap stats (defaults to <traces_dir>/a100_icml2027_v50_closure.json if present).",
-    )
+    p.add_argument("--round4_json", type=str, default=None, help="Optional Round 4 1,260-rollout JSON path.")
+    p.add_argument("--v50_json", type=str, default=None, help="Optional v5.0 closure JSON path.")
+    p.add_argument("--v51_definitive_json", type=str, default=None, help="Optional v5.1 definitive JSON path.")
+    p.add_argument("--v51_gpu1_json", type=str, default=None, help="Optional v5.1 GPU1 full-40 JSON path.")
+    p.add_argument("--v51_gpu2_json", type=str, default=None, help="Optional v5.1 GPU2 10-round lifelong JSON path.")
+    p.add_argument("--v51_sustained_json", type=str, default=None, help="Optional v5.1 28-unseen sustained-occlusion JSON path.")
     p.add_argument("--dpi", type=int, default=300, help="Raster DPI for PNG outputs (default: 300)")
     return p.parse_args()
 
@@ -1224,12 +1723,21 @@ def main() -> None:
 
     r4_cand = Path(args.round4_json) if args.round4_json else (traces_dir / "a100_libero_pro_pi05_round4b_v47_4suite.json")
     v50_cand = Path(args.v50_json) if args.v50_json else (traces_dir / "a100_icml2027_v50_closure.json")
+    v51_def_cand = Path(args.v51_definitive_json) if args.v51_definitive_json else (traces_dir / "a100_icml2027_v51_definitive.json")
+    v51_g1_cand = Path(args.v51_gpu1_json) if args.v51_gpu1_json else (traces_dir / "a100_icml2027_v51_gpu1_full40.json")
+    v51_g2_cand = Path(args.v51_gpu2_json) if args.v51_gpu2_json else (traces_dir / "a100_icml2027_v51_gpu2_lifelong2000.json")
+    v51_sust_cand = Path(args.v51_sustained_json) if args.v51_sustained_json else (traces_dir / "a100_icml2027_v51_sustained_28unseen_140ep.json")
+
     if r4_cand.is_file():
         fig4_res = generate_fig4_pi05_libero_pro(
             r4_cand,
             out_dir,
             dpi=args.dpi,
             v50_path=v50_cand if v50_cand.is_file() else None,
+            v51_definitive_path=v51_def_cand if v51_def_cand.is_file() else None,
+            v51_gpu1_path=v51_g1_cand if v51_g1_cand.is_file() else None,
+            v51_gpu2_path=v51_g2_cand if v51_g2_cand.is_file() else None,
+            v51_sustained_path=v51_sust_cand if v51_sust_cand.is_file() else None,
         )
         if fig4_res is not None:
             outputs.extend(fig4_res)

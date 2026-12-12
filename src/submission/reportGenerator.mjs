@@ -41,7 +41,7 @@ export function generateRunReport(runDir) {
   const repairedCount = iters.filter((i) => i.autoRepaired).length;
 
   const lines = [
-    `# AutoResearch 闭环研究总结报告：${state.title}`,
+    `# Research 闭环研究总结报告：${state.title}`,
     '',
     `- **Run ID**: \`${state.runId}\``,
     `- **模板 / 领域**: \`${state.templateId}\` (\`${state.domain}\`)`,

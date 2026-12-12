@@ -94,6 +94,12 @@ ALL_METHODS = (
     "spnw_v50_k16",
     "spnw_v50_kin",
     "spnw_v50_k32",
+    "spnw_v51_k4",
+    "spnw_v51_k8",
+    "spnw_v51_k16",
+    "spnw_v51_kin",
+    "spnw_v51_k32",
+    "spnw_v51_k64",
     "spnw_global_flush",
 )
 
